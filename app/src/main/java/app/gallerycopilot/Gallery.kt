@@ -1,0 +1,609 @@
+package app.gallerycopilot
+
+import android.net.Uri
+import android.text.format.Formatter
+import android.util.Size
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculatePan
+import android.graphics.ImageDecoder
+import android.os.Build
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.*
+import java.time.*
+import java.time.format.DateTimeFormatter
+
+private val ink = Color(0xFF10141C)
+private val panel = Color(0xFF1D2531)
+private val mint = Color(0xFFA1F3D1)
+private val coral = Color(0xFFFFAD9E)
+private val muted = Color(0xFFAAB6C8)
+private val gold = Color(0xFFFFD680)
+
+@Composable
+private fun actionColors(move: Move, favorite: Boolean): ButtonColors {
+    val accent = when (move) {
+        Move.Keep -> mint
+        Move.Stage -> coral
+        Move.Favorite -> gold
+        Move.Undo -> Color.White
+    }
+    return if (move == Move.Favorite && favorite) ButtonDefaults.buttonColors(gold, ink)
+        else ButtonDefaults.buttonColors(panel, accent)
+}
+private val round = RoundedCornerShape(22.dp)
+
+private class ViewerState {
+    var value by mutableStateOf<Zoom?>(null)
+    var closing by mutableStateOf(false)
+    var reviewBounds = Rect.Zero
+    val progress = Animatable(0f)
+
+    fun exit() {
+        if (value != null) closing = true
+    }
+}
+
+@Composable
+private fun ImmersiveBars() {
+    val window = LocalActivity.current?.window ?: return
+    val view = LocalView.current
+    DisposableEffect(window, view) {
+        val controller = WindowCompat.getInsetsController(window, view)
+        val original = controller.systemBarsBehavior
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = original
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
+            submit: () -> Unit, retry: () -> Unit, location: () -> Unit, favorite: (Photo) -> Unit) {
+    var review by rememberSaveable { mutableStateOf(false) }
+    BackHandler(review) { review = false }
+    lib.revision
+    val deck = lib.deck
+    val screen = LocalWindowInfo.current.containerSize
+    // null is review mode. A full-screen photo may itself fit at exactly 1x.
+    val viewing = remember(deck, deck?.current?.previewKey, deck?.album, screen, lib.busy, review) {
+        ViewerState()
+    }
+    val immersive = viewing.value != null
+    BackHandler(immersive) { viewing.exit() }
+    if (immersive && !viewing.closing) ImmersiveBars()
+    // Keep the full-screen layout through the last frame of the reverse animation.
+    LaunchedEffect(viewing, immersive, viewing.closing) {
+        if (!immersive) return@LaunchedEffect
+        if (viewing.closing) {
+            viewing.progress.animateTo(0f, tween(245))
+            viewing.value = null
+            viewing.closing = false
+        } else {
+            viewing.progress.animateTo(1f, tween(285))
+        }
+    }
+    MaterialTheme(colorScheme = darkColorScheme(primary = mint, background = ink,
+        surface = panel, onPrimary = ink, onBackground = Color.White)) {
+        Surface(Modifier.fillMaxSize(), color = ink, contentColor = Color.White) {
+            Column(Modifier.windowInsetsPadding(if (immersive) WindowInsets(0)
+                else WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility))
+                .widthIn(max = if (immersive) Dp.Infinity else 650.dp)
+                .padding(horizontal = if (review || lib.deck?.current == null) 18.dp else 0.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                when {
+                    lib.busy -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    lib.error -> {
+                        Spacer(Modifier.weight(1f))
+                        Text("暂时无法读取相册")
+                        Button(retry) { Text("重新加载") }
+                        Spacer(Modifier.weight(1f))
+                    }
+                    deck == null || deck.photos.isEmpty() -> {
+                        Spacer(Modifier.weight(1f))
+                        Image(painterResource(R.drawable.copilot), null,
+                            Modifier.size(92.dp).clip(round))
+                        Text("Gallery Copilot", fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(vertical = 18.dp))
+                        Text(if (deck == null) "左滑保留，右滑撤销，上滑待清理，下滑收藏" else "还没有可整理的照片", fontSize = 14.sp)
+                        Text("照片仅在本机处理，清理前可逐张复核", color = muted,
+                            fontSize = 14.sp, modifier = Modifier.padding(vertical = 12.dp))
+                        Spacer(Modifier.weight(1f))
+                        Button(if (lib.permission == 0) retry else grant,
+                            Modifier.fillMaxWidth().height(56.dp)) {
+                            Text(if (lib.permission == 0) "刷新相册" else "选择可访问的照片")
+                        }
+                        TextButton(settings) { Text("打开权限设置") }
+                    }
+                    review -> Review(deck.staged.toList(), deck, lib, { review = false }, submit)
+                    else -> {
+                        val stagedCount = deck.staged.size
+                        val count = deck.reviewed
+                        val total = deck.subset.size
+                        val album = deck.album
+                        if (!immersive) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Image(painterResource(R.drawable.copilot), null, Modifier.size(34.dp).clip(round))
+                                Text("  Gallery Copilot", fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                                    modifier = Modifier.weight(1f))
+                                TextButton({ review = true }) { Text("待清理  $stagedCount", color = coral) }
+                            }
+                            if (lib.permission == 1) TextButton(grant) { Text("仅显示已授权照片 · 更改范围") }
+                            var menu by remember { mutableStateOf(false) }
+                            Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    TextButton({ menu = true }) { Text((album ?: "全部照片") + "  ▾", maxLines = 1) }
+                                    DropdownMenu(menu, { menu = false }) {
+                                        (listOf(null) + deck.albums).forEach { name ->
+                                            DropdownMenuItem({ Text(name ?: "全部照片") }, {
+                                                deck.album = name
+                                                lib.revision++
+                                                menu = false
+                                            })
+                                        }
+                                    }
+                                }
+                                var options by remember { mutableStateOf(false) }
+                                TextButton({ options = true }) {
+                                    Text("已整理  $count / $total  ▾", color = muted, fontSize = 13.sp)
+                                }
+                                if (options) AlertDialog(onDismissRequest = { options = false },
+                                    title = { Text(deck.album ?: "全部照片") },
+                                    text = { Text("继续清理会跳过已处理的照片。重新清理会清除当前范围内的保留和待清理标记，从第一张开始。系统收藏不受影响。") },
+                                    confirmButton = {
+                                        TextButton({ deck.resumeReview(); lib.revision++; options = false }) { Text("继续清理") }
+                                    },
+                                    dismissButton = {
+                                        TextButton({ lib.save(deck.restart()); options = false }) { Text("重新清理", color = coral) }
+                                    })
+                            }
+                            LinearProgressIndicator({ count.toFloat() / total },
+                                Modifier.fillMaxWidth().clip(round), trackColor = panel, gapSize = 0.dp, drawStopIndicator = {})
+                        }
+                        val photo = deck.current
+                        var button by remember(deck, album, photo?.previewKey) { mutableStateOf<Move?>(null) }
+                        var returning by remember(deck, album) { mutableStateOf<String?>(null) }
+                        val incoming = returning != null && returning == photo?.key
+                        val act: (Move, Boolean) -> Unit = { move, fromSwipe ->
+                            if (viewing.value == null && deck.current == photo && lib.requested == null &&
+                                (returning == null || returning != photo?.key)) {
+                                if (move == Move.Favorite && photo != null) favorite(photo)
+                                else {
+                                    deck.move(move)?.let { changed ->
+                                        returning = if (move == Move.Undo && !fromSwipe) changed.key else null
+                                        lib.save(listOf(changed))
+                                    }
+                                }
+                            }
+                        }
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                            .onGloballyPositioned {
+                                if (viewing.value == null) viewing.reviewBounds = it.boundsInRoot()
+                            }
+                            .drawBehind {
+                                if (immersive) drawRect(Color.Black, alpha = viewing.progress.value)
+                            }, Alignment.Center) {
+                            if (photo == null) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("这一组整理完了", fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                                    if (deck.staged.isNotEmpty()) Button({ review = true },
+                                        Modifier.padding(top = 14.dp)) { Text("复核待清理照片") }
+                                }
+                            } else key(photo.previewKey, album) {
+                                Swipe(photo, deck.next, deck.undoTarget,
+                                    constraints.maxWidth, constraints.maxHeight, incoming, { returning = null },
+                                    button, { button = null }, screen, viewing, act)
+                            }
+                        }
+                        if (!immersive) {
+                            val ctx = LocalContext.current
+                            Text(if (photo == null) "可以切换相册继续整理" else
+                                (if (photo.hasCaptureTime) "" else "入库 ") +
+                                DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日 HH:mm").format(
+                                    Instant.ofEpochMilli(photo.date).atZone(ZoneId.systemDefault())) +
+                                    "   ·   " + Formatter.formatShortFileSize(ctx, photo.bytes),
+                                color = muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                        }
+                        if (photo != null) key(deck, album, lib.canReadLocation) {
+                            PhotoLocation(deck.locationWindow(), lib.canReadLocation, !immersive, location, settings)
+                        }
+                        if (!immersive) {
+                            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp), Arrangement.spacedBy(6.dp)) {
+                                listOf(Move.Keep to "← 保留", Move.Stage to "↑ 待清理",
+                                    Move.Favorite to (if (photo?.favorite == true) "♥ 已收藏" else "↓ 收藏"), Move.Undo to "→ 撤销")
+                                    .forEach { (m, label) ->
+                                        Button({
+                                            // A completed album has no foreground photo to drag away.
+                                            if (photo == null) act(m, false)
+                                            else if (!incoming && button == null && lib.requested == null) button = m
+                                        }, Modifier.weight(1f).height(52.dp),
+                                            enabled = if (m == Move.Undo) deck.reviewed > 0 else photo != null,
+                                            contentPadding = PaddingValues(0.dp),
+                                            colors = actionColors(m, photo?.favorite == true)) { Text(label, fontSize = 13.sp) }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, height: Int,
+                  incoming: Boolean, landed: () -> Unit, button: Move?, consumed: () -> Unit,
+                  screen: IntSize, viewing: ViewerState,
+                  act: (Move, Boolean) -> Unit) {
+    val resolver = LocalContext.current.contentResolver
+    val clip by produceState<Clip?>(null, photo.previewKey) { value = findClip(resolver, photo) }
+    var playing by remember { mutableStateOf(false) }
+    val immersive = viewing.value != null
+    var aspect by remember { mutableFloatStateOf(width.toFloat() / height.coerceAtLeast(1)) }
+    var delta by remember { mutableStateOf(Offset.Zero) }
+    val limit = with(LocalDensity.current) { 76.dp.toPx() }
+    val minSpeed = with(LocalDensity.current) { 60.dp.toPx() }
+    var flight by remember { mutableStateOf<Flight?>(null) }
+    val progress = remember { Animatable(0f) }
+    val arrival = remember { Animatable(if (incoming) 0f else 1f) }
+    var ready by remember { mutableStateOf(false) }
+    LaunchedEffect(incoming, ready) {
+        if (incoming && ready) {
+            arrival.animateTo(1f, tween(220, easing = LinearOutSlowInEasing))
+            landed()
+        }
+    }
+    val scope = rememberCoroutineScope()
+    var finishing by remember { mutableStateOf(false) }
+    var touching by remember { mutableStateOf(false) }
+    var pressing by remember { mutableStateOf<Move?>(null) }
+    var moving by remember { mutableStateOf(false) }
+    val undoAllowed by rememberUpdatedState(previous != null)
+    fun direction() = gesture(delta.x, delta.y, limit)?.takeUnless { it == Move.Undo && !undoAllowed }
+    val action = direction()
+    val latest by rememberUpdatedState(act)
+    fun finish(move: Move?, velocity: Velocity, drag: ButtonDrag? = null) {
+        if (finishing) return
+        finishing = true
+        scope.launch {
+            if (drag != null) {
+                pressing = move
+                animate(0f, 1f, animationSpec = tween(BUTTON_DRAG_MS, easing = LinearEasing)) { t, _ ->
+                    delta = Offset(drag.x * t, drag.y * t)
+                }
+                pressing = null
+            }
+            flight = if (move.fliesOut()) releaseFlight(width, height, aspect,
+                delta.x, delta.y, velocity.x, velocity.y, minSpeed) else null
+            progress.animateTo(1f, when {
+                move.fliesOut() -> tween(FLIGHT_MS, easing = LinearEasing)
+                else -> tween(145)
+            })
+            if (move != null) latest(move, true)
+            delta = Offset.Zero
+            flight = null
+            progress.snapTo(0f)
+            finishing = false
+        }
+    }
+    LaunchedEffect(button) {
+        val move = button ?: return@LaunchedEffect
+        if (!immersive && !touching && !finishing && !incoming && (move != Move.Undo || undoAllowed)) {
+            val drag = move.buttonDrag(limit)
+            finish(move, Velocity(drag.vx, drag.vy), drag)
+        }
+        consumed()
+    }
+    // Start the release animation at the opacity reached under the finger.
+    val underneath = if (immersive) null else if (incoming) next else dragPreview(delta.x, delta.y, next, previous)
+    if (underneath != null) key(underneath.previewKey) {
+        val reveal = {
+            if (incoming) 1f - arrival.value
+            else nextPhotoAlpha(delta.getDistance(), limit, action, progress.value)
+        }
+        Box(Modifier.fillMaxSize().clearAndSetSemantics {}.graphicsLayer {
+            alpha = reveal()
+        }, Alignment.Center) { Picture(underneath, screen.width, screen.height, reveal = reveal) }
+    }
+    val view = LocalView.current
+    // Keep the pointer coroutine alive while the toolbar and system bars disappear.
+    Box(Modifier.fillMaxSize().pointerInput(viewing, screen) {
+        var lastTap: Long? = null
+        var lastPosition = Offset.Zero
+        var pendingTap: Job? = null
+        val doubleTapSlop = android.view.ViewConfiguration.get(view.context).scaledDoubleTapSlop
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            if (finishing || arrival.value < 1f || viewing.closing) return@awaitEachGesture
+            val tracker = VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            val second = lastTap?.let {
+                down.uptimeMillis - it in viewConfiguration.doubleTapMinTimeMillis..viewConfiguration.doubleTapTimeoutMillis &&
+                    (down.position - lastPosition).getDistance() <= doubleTapSlop
+            } == true
+            lastTap = null
+            pendingTap?.cancel()
+            fun tap(time: Long) {
+                if (second) {
+                    if (viewing.value != null) viewing.exit()
+                    else viewing.value = Zoom().doubleTap(screen.width, screen.height, aspect)
+                } else {
+                    lastTap = time
+                    lastPosition = down.position
+                    val wasImmersive = viewing.value != null
+                    pendingTap = scope.launch {
+                        delay(viewConfiguration.doubleTapTimeoutMillis)
+                        if (finishing || viewing.closing || touching) return@launch
+                        if (wasImmersive) viewing.exit()
+                        else if (viewing.value == null) viewing.value = Zoom()
+                    }
+                }
+            }
+            down.consume()
+            var dragging = false
+            var held = false
+            var inspecting = viewing.value != null
+            var multiple = false
+            touching = true
+            try {
+                while (true) {
+                    val event = if (dragging || held || multiple) awaitPointerEvent() else {
+                        val left = viewConfiguration.longPressTimeoutMillis -
+                            (currentEvent.changes.first().uptimeMillis - down.uptimeMillis)
+                        withTimeoutOrNull(left.coerceAtLeast(1L)) { awaitPointerEvent() }
+                    }
+                    if (viewing.closing) break
+                    if (event == null) {
+                        held = true
+                        playing = clip != null
+                        continue
+                    }
+                    if (event.changes.size > 1) {
+                        held = false
+                        inspecting = true
+                        multiple = true
+                        playing = false
+                        delta = Offset.Zero
+                    }
+                    if (inspecting && !held) {
+                        if (event.changes.any { it.isConsumed }) break
+                        if ((event.changes.first().position - down.position).getDistance() > viewConfiguration.touchSlop)
+                            dragging = true
+                        moving = multiple || dragging
+                        val focus = event.calculateCentroid(useCurrent = false)
+                        val pan = event.calculatePan()
+                        if (moving && focus.isSpecified) {
+                            val updated = (viewing.value ?: Zoom()).change(
+                                screen.width, screen.height, aspect, event.calculateZoom(),
+                                focus.x + (screen.width - size.width) / 2f,
+                                focus.y + (screen.height - size.height) / 2f, pan.x, pan.y)
+                            if (updated.scale > 1f || viewing.value != null) viewing.value = updated
+                        }
+                        event.changes.forEach { it.consume() }
+                        if (event.changes.none { it.pressed }) {
+                            if (multiple && viewing.value?.scale == 1f) viewing.exit()
+                            if (!multiple && !dragging) tap(event.changes.first().uptimeMillis)
+                            break
+                        }
+                        continue
+                    }
+                    val point = event.changes.singleOrNull()
+                    if (point == null || point.id != down.id || point.isConsumed) break
+                    point.consume()
+                    if (held) {
+                        if (!point.pressed) break
+                        continue
+                    }
+                    val movement = point.position - down.position
+                    tracker.addPosition(point.uptimeMillis, point.position)
+                    if (movement.getDistance() > viewConfiguration.touchSlop) dragging = true
+                    if (dragging) {
+                        moving = true
+                        delta = movement
+                    }
+                    if (!point.pressed) {
+                        if (dragging) finish(direction(), tracker.calculateVelocity()) else tap(point.uptimeMillis)
+                        break
+                    }
+                }
+            } finally {
+                touching = false
+                moving = false
+                playing = false
+                if (!finishing) delta = Offset.Zero
+            }
+        }
+    }, Alignment.Center) {
+        // Gesture input stays fixed. Only the fitted photo and its motion video move.
+        Box(Modifier.aspectRatio(aspect).graphicsLayer {
+            val zoom = if (immersive) {
+                val bounds = viewing.reviewBounds
+                val start = Zoom.reviewFrame(screen.width, screen.height, aspect,
+                    bounds.left, bounds.top, bounds.width, bounds.height)
+                start.toward(viewing.value ?: Zoom(), viewing.progress.value)
+            } else Zoom()
+            val f = progress.value
+            alpha = currentPhotoAlpha(action, f)
+            shadowElevation = photoElevation(delta.getDistance(), limit, f).dp.toPx()
+            val path = flight
+            if (incoming) alpha = arrival.value
+            if (path != null) {
+                val t = path.fraction(f)
+                translationX = delta.x + path.dx * t
+                translationY = delta.y + path.dy * t
+            } else {
+                val remaining = 1f - f
+                translationX = dragX(delta.x, delta.y) * remaining + zoom.x
+                translationY = delta.y * remaining + zoom.y
+            }
+            rotationZ = (translationX - zoom.x) / width * 6
+            scaleX = zoom.scale
+            scaleY = zoom.scale
+        }, Alignment.Center) {
+            Picture(photo, screen.width, screen.height, reveal = if (incoming) ({ arrival.value }) else null) {
+                if (it > 0f) aspect = it
+                ready = true
+            }
+            if (playing) clip?.let { Motion(photo, it, true) { playing = false } }
+        }
+        if (clip != null && !immersive && !incoming && !moving && !finishing) Text(if (playing) "◉  实况" else "◉  实况 · 长按播放",
+            Modifier.align(Alignment.TopStart).padding(12.dp).background(ink.copy(alpha = .65f), round)
+                .padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp)
+    }
+    val hint = pressing ?: action
+    if (!immersive && hint != null && (!finishing || pressing != null)) {
+        val colors = actionColors(hint, photo.favorite)
+        val label = when (hint) {
+            Move.Stage -> "加入待清理"
+            Move.Favorite -> if (photo.favorite) "取消收藏" else "收藏"
+            Move.Keep -> "保留"
+            Move.Undo -> "撤销上一步"
+        }
+        Text(if (pressing != null) label else "松手$label", color = colors.contentColor, fontWeight = FontWeight.Bold,
+            modifier = Modifier.background(colors.containerColor, round).padding(16.dp))
+    }
+}
+
+private val previews = object : android.util.LruCache<String, android.graphics.Bitmap>(56 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.allocationByteCount
+}
+
+@Composable
+private fun Picture(photo: Photo, width: Int, height: Int = 0, reveal: (() -> Float)? = null,
+                    onAspect: ((Float) -> Unit)? = null) {
+    val resolver = LocalContext.current.contentResolver
+    var failed by remember(photo.previewKey) { mutableStateOf(false) }
+    val cacheKey = "${photo.previewKey}/$width/$height"
+    val cached = remember(cacheKey) { previews.get(cacheKey)?.asImageBitmap() }
+    val bitmap by produceState<ImageBitmap?>(cached, cacheKey) {
+        if (cached != null) return@produceState
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(photo.uri)
+                val bitmap = if (height == 0) resolver.loadThumbnail(uri, Size(width, width), null)
+                else ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+                    val (w, h) = decodeSize(info.size.width, info.size.height, width, height)
+                    decoder.setTargetSize(w, h)
+                }
+                previews.put(cacheKey, bitmap)
+                bitmap.asImageBitmap()
+            }.getOrNull()
+        }
+        failed = value == null
+    }
+    val image = bitmap
+    LaunchedEffect(image, failed) {
+        if (image != null) onAspect?.invoke(image.width.toFloat() / image.height)
+        else if (failed) onAspect?.invoke(0f)
+    }
+    if (image != null) {
+        // Clip the result of the blur in a separate outer layer. Clamp only controls
+        // sampling at the edge and does not bound the RenderEffect's output.
+        val frame = if (height == 0) Modifier.fillMaxSize()
+            else Modifier.aspectRatio(image.width.toFloat() / image.height).clipToBounds()
+        val layer = if (reveal != null && Build.VERSION.SDK_INT >= 31) frame.graphicsLayer {
+            val radius = previewBlur(reveal()).dp.toPx()
+            renderEffect = if (radius > .1f) BlurEffect(radius, radius, TileMode.Clamp) else null
+        } else frame
+        Image(image, "照片", layer,
+            contentScale = if (height == 0) ContentScale.Crop else ContentScale.FillBounds,
+            filterQuality = FilterQuality.Medium)
+        if (reveal != null && Build.VERSION.SDK_INT < 31) {
+            // Android 11 lacks RenderEffect. Precompute one soft layer off the UI thread.
+            val soft by produceState<ImageBitmap?>(null, image) {
+                value = withContext(Dispatchers.Default) {
+                    android.graphics.Bitmap.createScaledBitmap(image.asAndroidBitmap(),
+                        (image.width / 32).coerceAtLeast(1), (image.height / 32).coerceAtLeast(1),
+                        true).asImageBitmap()
+                }
+            }
+            soft?.let {
+                Image(it, null, frame.graphicsLayer {
+                    alpha = (previewBlur(reveal()) / 4f).coerceIn(0f, 1f)
+                }, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low)
+            }
+        }
+    }
+    else if (failed) Text("预览不可用", color = muted)
+    else CircularProgressIndicator(Modifier.size(22.dp))
+}
+
+@Composable
+private fun ColumnScope.Review(photos: List<Photo>, deck: Deck, lib: Library, back: () -> Unit, submit: () -> Unit) {
+    val batch = photos.take(200)
+    val ctx = LocalContext.current
+    Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(back) {
+            Text(buildAnnotatedString {
+                withStyle(SpanStyle(fontSize = 13.sp)) { append("◁") }
+                append(" 返回")
+            })
+        }
+        Spacer(Modifier.weight(1f))
+        Text("待清理  ${photos.size} 张", fontWeight = FontWeight.Bold, fontSize = 19.sp)
+    }
+    if (photos.isEmpty()) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) { Text("还没有待清理的照片", color = muted) }
+        return
+    }
+    Text("所有相册 · 点按照片可移出待清理列表", color = muted, fontSize = 14.sp)
+    LazyVerticalGrid(GridCells.Adaptive(100.dp), Modifier.weight(1f).padding(vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(photos, key = { it.key }) { p ->
+            Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(panel)
+                .clickable(onClickLabel = "移出待清理") { deck.restore(p); lib.save(listOf(p)) }, Alignment.Center) {
+                Picture(p, 360)
+                Text(" − ", Modifier.align(Alignment.TopEnd).background(ink.copy(alpha = .72f), round))
+            }
+        }
+    }
+    Text(if (photos.size > 200) "本次处理前 200 张，系统将请求确认" else "下一步由系统确认，移入回收站后不会立即释放空间",
+        fontSize = 12.sp, color = muted)
+    Button(submit, Modifier.fillMaxWidth().padding(vertical = 14.dp).height(54.dp),
+        colors = ButtonDefaults.buttonColors(coral, ink)) {
+        Text("移入回收站  ·  ${batch.size} 张  /  " + Formatter.formatShortFileSize(ctx, batch.sumOf { it.bytes }))
+    }
+}

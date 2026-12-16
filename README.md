@@ -1,0 +1,58 @@
+# Gallery Copilot
+
+[![Android CI](https://github.com/Alvin18Leeee/gallery-copilot/actions/workflows/android.yml/badge.svg)](https://github.com/Alvin18Leeee/gallery-copilot/actions/workflows/android.yml)
+
+Android 11 及以上的本地照片整理工具。使用 Kotlin、Jetpack Compose 和 MediaStore，无需账号。照片整理可离线使用，系统地名服务可能联网。
+
+## 使用
+
+1. 授权读取照片。Android 14 及以上可仅授权部分照片。
+2. 在“全部照片”中选择来源相册。同名文件夹合并展示，按照片加入媒体库的时间从新到旧排列。
+3. 左滑保留，上滑加入待清理。下滑或点击收藏按钮可切换系统收藏，操作后停留在当前照片，整理进度不变。已收藏时按钮高亮，再次下滑可取消收藏。右滑只撤销整理决定。
+4. 打开右上角“待清理”，复核所有相册的候选照片。点按缩略图可撤回标记，照片会回到待整理队列。
+5. 每次最多提交 200 张。只有通过 Android 系统确认才会移入回收站。取消时保留列表。回收站的保留期限和空间回收由系统管理。
+
+点按「已整理」可选择「继续清理」跳过已处理照片，或「重新清理」清除当前相册的保留和待清理标记，从头整理。选择「全部照片」时作用于所有可访问照片。进度保存在应用私有目录，清除应用数据会重置。照片版本发生变化时需要重新整理。
+
+## 图片预览与实况
+
+轻点照片可全屏查看完整构图，双击则居中铺满屏幕。双指放大也会进入沉浸观看，隐藏工具栏、照片信息、实况标签和系统栏。全屏时单指拖动查看细节，不触发清理手势。轻点、再次双击、按返回键，或双指缩至原始比例并松手，均可回到整理界面。切换全屏时保留当前照片的地点查询和结果。待清理网格仍使用缩略图。
+
+时间按手机时区显示到分钟，缺少拍摄时间时标注入库时间。授权读取照片位置后，应用优先查询当前照片，并按整理顺序预读后续最多 4 张照片的地点。最多同时预读 2 张，在内存中保留最近 24 条结果，切换相册或失去权限时清空。系统地名服务可能联网查询坐标，无法解析地名时显示经纬度。应用不请求设备实时位置。
+
+支持在 XMP 中标记 MotionPhoto 或 MicroVideoOffset 且文件末尾附有 MP4 的实况照片。识别成功后左上角显示「实况 · 长按播放」。长按静音循环播放，松开即停止。实际播放取决于设备解码能力。暂不支持独立视频文件配对。移入回收站会影响整张实况照片。
+
+## 本地构建
+
+使用 JDK 21，Android SDK Platform 37 和 Build Tools 37.0.0。配置 JAVA_HOME 和 ANDROID_HOME 后运行
+
+```powershell
+.\gradlew.bat testDebugUnitTest lintDebug assembleDebug assembleRelease
+```
+
+macOS 和 Linux 使用
+
+```sh
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
+```
+
+调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。也可在 Android Studio 中打开项目根目录。
+
+## 持续集成
+
+推送到 `main` 或提交拉取请求时，[Android CI](https://github.com/Alvin18Leeee/gallery-copilot/actions/workflows/android.yml) 会运行单元测试、Android Lint 和两种构建。也可在 Actions 页面手动运行。每次运行的报告和构建产物保留 7 天。
+
+登录 GitHub 后，打开一次成功运行的详情页，在 Artifacts 下载 `gallery-copilot-apks` 并解压。
+
+- `app-debug.apk` 可用于测试。不同构建的调试签名可能不同，无法保证覆盖安装。卸载会清除本地整理进度。
+- `app-release-unsigned.apk` 未签名，不能直接安装。正式发布需另行签名，请勿提交密钥或密码。
+
+## 真机验收建议
+
+用专门的测试图片检查部分授权、撤销、切换相册、重启恢复和取消回收。确认清理时仅勾选可丢弃的测试副本，并在系统相册核对回收站和恢复结果。
+
+## 许可证
+
+Copyright 2026 Alvin18Leeee
+
+本项目采用 [Apache License 2.0](LICENSE)。第三方依赖遵循各自的许可证。

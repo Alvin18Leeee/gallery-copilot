@@ -1,4 +1,4 @@
-# Gallery Copilot
+# <picture><source media="(prefers-color-scheme: dark)" srcset="branding/logo-dark.svg"><img src="branding/logo.svg" alt="Gallery Copilot" width="440"></picture>
 
 [![Android CI](https://github.com/Alvin18Leeee/gallery-copilot/actions/workflows/android.yml/badge.svg)](https://github.com/Alvin18Leeee/gallery-copilot/actions/workflows/android.yml)
 
@@ -46,6 +46,8 @@ macOS 和 Linux 使用
 
 调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。也可在 Android Studio 中打开项目根目录。
 
+默认构建使用 03A「镂影」品牌图形。若只使用 Apache 2.0 授权的项目资源，可执行 `./gradlew -PcommunityBranding=true assembleDebug`（Windows 使用 `.\gradlew.bat`），以 v0.3.21 的纸飞机图标构建。此开关仅替换图形，独立发行仍需自行配置应用名称、应用 ID 和签名。
+
 ## 持续集成
 
 推送到 `main` 或提交拉取请求时，[Android CI](https://github.com/Alvin18Leeee/gallery-copilot/actions/workflows/android.yml) 会运行单元测试、Android Lint 和两种构建。也可在 Actions 页面手动运行。每次运行的报告和构建产物保留 7 天。
@@ -69,4 +71,4 @@ macOS 和 Linux 使用
 
 Copyright 2026 Alvin18Leeee
 
-本项目代码和现有应用图标采用 [Apache License 2.0](LICENSE)。品牌名称和另行标注的视觉素材请参阅[品牌使用政策](TRADEMARK.md)及[视觉资产许可](branding/LICENSE.md)。第三方依赖遵循各自的许可证。
+本项目代码和 v0.3.21 的纸飞机图标采用 [Apache License 2.0](LICENSE)。03A「镂影」Logo、字标及应用图标单独授权，详见[品牌使用政策](TRADEMARK.md)和[视觉资产许可](branding/LICENSE.md)。第三方依赖遵循各自的许可证。

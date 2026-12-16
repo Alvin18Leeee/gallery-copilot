@@ -1,0 +1,11 @@
+<!-- Gallery Copilot 03A. See branding/LICENSE.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp" android:height="96dp"
+    android:viewportWidth="364" android:viewportHeight="364">
+    <group android:translateX="-38" android:translateY="-18">
+        <path android:fillColor="#10141C" android:fillType="evenOdd"
+            android:pathData="M 117 122 L 76 133 Q 45 141 51 171 L 74 317 Q 80 353 116 347 L 184 339 L 115 333 Q 74 329 83 284 Z"/>
+        <path android:fillColor="#10141C" android:fillType="evenOdd"
+            android:pathData="M 170 64 L 369 66 Q 392 66 384 89 L 325 316 Q 319 341 293 338 L 119 322 Q 87 319 96 286 L 135 93 Q 141 64 170 64 Z M 213 121 A 32 32 0 1 1 149 121 A 32 32 0 1 1 213 121 Z M 111 274 L 158 208 Q 169 192 182 206 L 234 261 L 249 247 Q 262 234 274 249 L 312 293 Q 317 299 314 308 Q 311 322 298 321 L 119 304 Q 100 301 111 274 Z M 207 154 Q 204 153 208 151 L 366 84 Q 373 81 370 89 L 306 217 Q 304 222 300 218 L 280 198 L 248 220 Q 244 223 245 217 L 253 177 L 305 139 L 249 165 Z"/>
+    </group>
+</vector>

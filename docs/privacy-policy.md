@@ -1,6 +1,6 @@
 # Gallery Copilot 隐私政策
 
-生效日期为 2026 年 12 月 16 日。本政策适用于 [Alvin18Leeee 发布的 Gallery Copilot Android 正式版](https://github.com/Alvin18Leeee/gallery-copilot/releases)，当前版本为 v0.3.21。独立衍生版本可能采用不同的数据处理方式。
+生效日期为 2026 年 12 月 16 日。本政策适用于 [Alvin18Leeee 发布的 Gallery Copilot Android 正式版](https://github.com/Alvin18Leeee/gallery-copilot/releases) v0.3.21 和 v0.4.0。独立衍生版本可能采用不同的数据处理方式。
 
 ## 相册访问
 

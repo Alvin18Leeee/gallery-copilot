@@ -145,7 +145,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                     deck == null || deck.photos.isEmpty() -> {
                         Spacer(Modifier.weight(1f))
                         Image(painterResource(R.drawable.copilot), null,
-                            Modifier.size(92.dp).clip(round))
+                            Modifier.size(92.dp))
                         Text("Gallery Copilot", fontSize = 30.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(vertical = 18.dp))
                         Text(if (deck == null) "左滑保留，右滑撤销，上滑待清理，下滑收藏" else "还没有可整理的照片", fontSize = 14.sp)
@@ -166,7 +166,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                         val album = deck.album
                         if (!immersive) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Image(painterResource(R.drawable.copilot), null, Modifier.size(34.dp).clip(round))
+                                Image(painterResource(R.drawable.copilot), null, Modifier.size(34.dp))
                                 Text("  Gallery Copilot", fontWeight = FontWeight.Bold, fontSize = 18.sp,
                                     modifier = Modifier.weight(1f))
                                 TextButton({ review = true }) { Text("待清理  $stagedCount", color = coral) }

@@ -15,6 +15,6 @@ Gallery Copilot 的源代码继续使用 [Apache License 2.0](LICENSE)。你可�
 
 ## 图标和宣传素材
 
-v0.3.21 已公开的[应用图标](app/src/main/res/drawable/copilot.xml)继续适用 Apache 2.0。之后新增、单独标明保留权利的品牌素材按[视觉资产许可](branding/LICENSE.md)处理。此前已授予的许可保持有效。
+v0.3.21 已公开的[纸飞机图标](app/src/community/res/drawable/copilot.xml)继续适用 Apache 2.0。03A「镂影」图形、字标和图标适用[视觉资产许可](branding/LICENSE.md)。此前已授予的许可保持有效。可使用 `-PcommunityBranding=true` 构建不含 03A 素材的版本。
 
 需要品牌合作授权时，请在[项目议题](https://github.com/Alvin18Leeee/gallery-copilot/issues/new)说明用途、展示位置和计划使用的素材。请勿公开私人联系方式或敏感材料。

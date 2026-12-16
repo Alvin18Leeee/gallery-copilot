@@ -1,0 +1,106 @@
+name: Android Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Install Android SDK packages
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"'
+      - name: Test and build unsigned release
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease bundleRelease
+          cd app/build/outputs
+          jq -e --arg tag "$GITHUB_REF_NAME" '
+            .applicationId == "app.gallerycopilot" and
+            ("v" + .elements[0].versionName == $tag)
+          ' apk/release/output-metadata.json
+          mkdir "$RUNNER_TEMP/unsigned"
+          cp apk/release/app-release-unsigned.apk bundle/release/app-release.aab "$RUNNER_TEMP/unsigned/"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned/
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned
+          path: unsigned
+      - name: Sign APK and app bundle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/signing.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset KEYSTORE_BASE64
+          mkdir dist
+          base="dist/Gallery-Copilot-$GITHUB_REF_NAME"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$key" \
+            --ks-key-alias gallery-copilot --ks-pass env:STORE_PASSWORD \
+            --v4-signing-enabled false --out "$base.apk" unsigned/app-release-unsigned.apk
+          jarsigner -keystore "$key" -storetype PKCS12 -storepass:env STORE_PASSWORD \
+            -signedjar "$base.aab" unsigned/app-release.aab gallery-copilot
+      - name: Verify signatures and create checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          expected=920CCE37A6AD7C8FB0D9EEF73012A6E7C8EC897DD75AD2A0954E2377A7ADDBB7
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs *.apk > ../apk-cert.txt
+          grep -iF "certificate SHA-256 digest: $expected" ../apk-cert.txt
+          jarsigner -verify *.aab > ../bundle-verify.txt
+          grep -F 'jar verified.' ../bundle-verify.txt
+          keytool -printcert -jarfile *.aab | tr -d ':' | grep -iF "$expected"
+          sha256sum *.apk *.aab > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" == v0.3.21 ]]; then
+            echo '首个公开发行版。支持滑动整理照片、撤销、系统收藏、待清理复核、沉浸式缩放预览和长按播放实况照片。' > notes.md
+            echo >> notes.md
+          fi
+          echo 'Android 11 及以上用户请下载 APK 直接安装。AAB 用于应用商店提交。可使用 SHA256SUMS.txt 校验下载文件。调试版与正式版签名不同，无法直接覆盖安装。卸载会清除本地整理进度。' >> notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Gallery Copilot $GITHUB_REF_NAME" --generate-notes \
+            --notes-file notes.md \
+            dist/*.apk dist/*.aab dist/SHA256SUMS.txt

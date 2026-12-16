@@ -10,6 +10,8 @@ local.properties
 *.jks
 *.keystore
 *.p12
+*.dpapi
+*.pfx
 *.pem
 *.key
 keystore.properties

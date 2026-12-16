@@ -4,6 +4,10 @@
 
 Android 11 及以上的本地照片整理工具。使用 Kotlin、Jetpack Compose 和 MediaStore，无需账号。照片整理可离线使用，系统地名服务可能联网。
 
+从 [Releases](https://github.com/Alvin18Leeee/gallery-copilot/releases/latest) 下载正式签名的 APK。AAB 用于应用商店提交。调试版无法直接覆盖安装为正式版，卸载应用会清除本地整理进度。
+
+正式版签名证书 SHA-256 为 `920CCE37A6AD7C8FB0D9EEF73012A6E7C8EC897DD75AD2A0954E2377A7ADDBB7`。可用 Android SDK 的 `apksigner verify --print-certs` 检查 APK 签名。
+
 ## 使用
 
 1. 授权读取照片。Android 14 及以上可仅授权部分照片。
@@ -46,6 +50,12 @@ macOS 和 Linux 使用
 
 - `app-debug.apk` 可用于测试。不同构建的调试签名可能不同，无法保证覆盖安装。卸载会清除本地整理进度。
 - `app-release-unsigned.apk` 未签名，不能直接安装。正式发布需另行签名，请勿提交密钥或密码。
+
+## 发布正式版
+
+维护者应先递增 `app/build.gradle.kts` 中的 `versionCode` 和 `versionName`，确认主分支通过 CI，再为对应提交推送与版本名一致的 `vX.Y.Z` 标签。Android Release 会测试并构建 APK 和 AAB，在单独的运行器上签名、核验证书并发布 GitHub Release 和 `SHA256SUMS.txt`。不会自动提交应用商店。
+
+签名使用 GitHub 的 `release` 环境，仅允许 `v*` 标签部署。环境密钥 `ANDROID_KEYSTORE_BASE64` 为 PKCS12 文件的 Base64 编码，`ANDROID_KEYSTORE_PASSWORD` 为密钥库和私钥共用的密码，别名为 `gallery-copilot`。自行发行的分支应使用独立的密钥和应用 ID，并更新工作流中的校验值。
 
 ## 真机验收建议
 

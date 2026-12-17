@@ -170,7 +170,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                         val count = deck.reviewed
                         val total = deck.subset.size
                         val album = deck.album
-                        var scrubbing by remember(deck, album, lib.revision, immersive) { mutableStateOf(false) }
+                        val scrub = remember(deck, album, lib.revision, immersive) { ScrubState() }
                         if (!immersive) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Image(painterResource(R.drawable.copilot), null, Modifier.size(34.dp))
@@ -207,7 +207,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                                         TextButton({ lib.save(deck.restart()); options = false }) { Text("重新清理", color = coral) }
                                     })
                             }
-                            key(deck, album, lib.revision) { QueueProgress(deck, lib) { scrubbing = it } }
+                            key(deck, album, lib.revision) { QueueProgress(deck, lib, scrub) }
                         }
                         val photo = deck.current
                         var button by remember(deck, album, photo?.previewKey) { mutableStateOf<Move?>(null) }
@@ -241,7 +241,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                             } else key(photo.previewKey, album) {
                                 Swipe(photo, deck.next, deck.undoTarget,
                                     constraints.maxWidth, constraints.maxHeight, incoming, { returning = null },
-                                    button, { button = null }, screen, viewing, scrubbing, act)
+                                    button, { button = null }, screen, viewing, scrub.active, act)
                             }
                         }
                         if (!immersive) {
@@ -294,8 +294,8 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
     val minSpeed = with(LocalDensity.current) { 60.dp.toPx() }
     var flight by remember { mutableStateOf<Flight?>(null) }
     val progress = remember { Animatable(0f) }
-    val clarity = animateFloatAsState(if (scrubbing) 0f else 1f, tween(240), label = "Photo clarity")
-    val softening by remember { derivedStateOf { clarity.value < 1f } }
+    val scrubFraction = animateFloatAsState(if (scrubbing) 1f else 0f, tween(240), label = "Scrub blur")
+    val softening by remember { derivedStateOf { scrubFraction.value > 0f } }
     val arrival = remember { Animatable(if (incoming) 0f else 1f) }
     var ready by remember { mutableStateOf(false) }
     LaunchedEffect(incoming, ready) {
@@ -354,7 +354,7 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
         }
         Box(Modifier.fillMaxSize().clearAndSetSemantics {}.graphicsLayer {
             alpha = reveal()
-        }, Alignment.Center) { Picture(underneath, screen.width, screen.height, reveal = reveal) }
+        }, Alignment.Center) { Picture(underneath, screen.width, screen.height, blurRadius = { previewBlur(reveal()) }) }
     }
     val view = LocalView.current
     // Keep the pointer coroutine alive while the toolbar and system bars disappear.
@@ -491,10 +491,10 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
             scaleX = zoom.scale
             scaleY = zoom.scale
         }, Alignment.Center) {
-            val reveal: (() -> Float)? = if (incoming || softening) {
-                { minOf(arrival.value, clarity.value) }
+            val blurRadius: (() -> Float)? = if (incoming || softening) {
+                { reviewBlur(arrival.value, scrubFraction.value) }
             } else null
-            Picture(photo, screen.width, screen.height, reveal = reveal) {
+            Picture(photo, screen.width, screen.height, blurRadius = blurRadius) {
                 if (it > 0f) aspect = it
                 ready = true
             }
@@ -523,7 +523,7 @@ private val previews = object : android.util.LruCache<String, android.graphics.B
 }
 
 @Composable
-private fun Picture(photo: Photo, width: Int, height: Int = 0, reveal: (() -> Float)? = null,
+private fun Picture(photo: Photo, width: Int, height: Int = 0, blurRadius: (() -> Float)? = null,
                     onAspect: ((Float) -> Unit)? = null) {
     val resolver = LocalContext.current.contentResolver
     var failed by remember(photo.previewKey) { mutableStateOf(false) }
@@ -555,14 +555,14 @@ private fun Picture(photo: Photo, width: Int, height: Int = 0, reveal: (() -> Fl
         // sampling at the edge and does not bound the RenderEffect's output.
         val frame = if (height == 0) Modifier.fillMaxSize()
             else Modifier.aspectRatio(image.width.toFloat() / image.height).clipToBounds()
-        val layer = if (reveal != null && Build.VERSION.SDK_INT >= 31) frame.graphicsLayer {
-            val radius = previewBlur(reveal()).dp.toPx()
+        val layer = if (blurRadius != null && Build.VERSION.SDK_INT >= 31) frame.graphicsLayer {
+            val radius = blurRadius().dp.toPx()
             renderEffect = if (radius > .1f) BlurEffect(radius, radius, TileMode.Clamp) else null
         } else frame
         Image(image, "照片", layer,
             contentScale = if (height == 0) ContentScale.Crop else ContentScale.FillBounds,
             filterQuality = FilterQuality.Medium)
-        if (reveal != null && Build.VERSION.SDK_INT < 31) {
+        if (blurRadius != null && Build.VERSION.SDK_INT < 31) {
             // Android 11 lacks RenderEffect. Precompute one soft layer off the UI thread.
             val soft by produceState<ImageBitmap?>(null, image) {
                 value = withContext(Dispatchers.Default) {
@@ -573,7 +573,7 @@ private fun Picture(photo: Photo, width: Int, height: Int = 0, reveal: (() -> Fl
             }
             soft?.let {
                 Image(it, null, frame.graphicsLayer {
-                    alpha = (previewBlur(reveal()) / 4f).coerceIn(0f, 1f)
+                    alpha = (blurRadius() / 4f).coerceIn(0f, 1f)
                 }, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low)
             }
         }
@@ -619,14 +619,20 @@ private fun ColumnScope.Review(photos: List<Photo>, deck: Deck, lib: Library, ba
     }
 }
 
+private class ScrubState {
+    var preview by mutableStateOf<Int?>(null)
+    var target by mutableStateOf<Int?>(null)
+    val active by derivedStateOf { preview != null || target != null }
+}
+
 @Composable
-private fun QueueProgress(deck: Deck, lib: Library, onScrubbing: (Boolean) -> Unit) {
+private fun QueueProgress(deck: Deck, lib: Library, scrub: ScrubState) {
     val haptics = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
     val total = deck.subset.size
     val start = deck.reviewed
-    var preview by remember { mutableStateOf<Int?>(null) }
-    var target by remember { mutableStateOf<Int?>(null) }
+    var preview by scrub::preview
+    var target by scrub::target
     var precision by remember { mutableIntStateOf(0) }
     val index = preview ?: target ?: start
     val active = preview != null
@@ -657,24 +663,21 @@ private fun QueueProgress(deck: Deck, lib: Library, onScrubbing: (Boolean) -> Un
                 val width = (size.width - 2 * inset).coerceAtLeast(1f)
                 var position = 0f
                 var originY = 0f
-                var dragged = false
+                lateinit var gate: ScrubStart
                 detectDragGesturesAfterLongPress(
                     onDragStart = { point ->
                         originY = point.y
-                        dragged = false
+                        gate = ScrubStart(maxOf(viewConfiguration.touchSlop, 12.dp.toPx()))
                         precision = 0
                         position = start.toFloat()
                         preview = start
-                        onScrubbing(true)
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
                     onDragCancel = {
                         preview = null
-                        onScrubbing(false)
                     },
                     onDragEnd = {
-                        onScrubbing(false)
-                        if (dragged && preview != start) target = preview
+                        if (preview != start) target = preview
                         preview = null
                     }
                 ) { change, delta ->
@@ -686,8 +689,7 @@ private fun QueueProgress(deck: Deck, lib: Library, onScrubbing: (Boolean) -> Un
                         else -> 0
                     }
                     val rate = scrubRate(total, width, precision, 18.dp.toPx())
-                    if (delta.x != 0f) dragged = true
-                    position = (position + delta.x * rate).coerceIn(0f, total.toFloat())
+                    position = (position + gate.accept(delta.x) * rate).coerceIn(0f, total.toFloat())
                     preview = position.roundToInt()
                 }
             }) {

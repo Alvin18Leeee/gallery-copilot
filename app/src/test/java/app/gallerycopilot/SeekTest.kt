@@ -17,6 +17,26 @@ class SeekTest {
         }
     }
 
+    @Test fun initialJitterIsDiscardedWithoutLosingLaterFineAdjustments() {
+        for (sign in listOf(-1f, 1f)) {
+            val gate = ScrubStart(12f)
+            repeat(10) {
+                assertEquals(0f, gate.accept(8f * sign))
+                assertEquals(0f, gate.accept(-8f * sign))
+            }
+            assertEquals(0f, gate.accept(12f * sign))
+            assertEquals(2f * sign, gate.accept(2f * sign))
+            assertEquals(-.5f * sign, gate.accept(-.5f * sign))
+        }
+    }
+
+    @Test fun scrubBlurRemainsAtFullStrengthWhenAnimationFinishes() {
+        assertEquals(0f, reviewBlur(1f, 0f))
+        assertEquals(3.5f, reviewBlur(1f, .5f))
+        assertEquals(7f, reviewBlur(1f, 1f))
+        assertEquals(previewBlur(.3f), reviewBlur(.3f, 0f))
+    }
+
     @Test fun upwardDragAcceleratesWithoutTrackingTheFingerAndDownwardDragSlows() {
         fun rate(level: Int) = scrubRate(4800, 400f, level, 18f)
         assertEquals(6f, rate(-1), .001f)

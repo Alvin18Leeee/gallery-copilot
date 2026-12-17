@@ -51,6 +51,23 @@ fun dragPreview(x: Float, y: Float, next: Photo?, previous: Photo?): Photo? = wh
     else -> next
 }
 
+internal fun reviewBlur(arrival: Float, scrubFraction: Float) =
+    maxOf(previewBlur(arrival), 7f * scrubFraction)
+
+// Ignore net horizontal jitter only until the first deliberate movement.
+internal class ScrubStart(private val threshold: Float) {
+    private var displacement = 0f
+    private var started = false
+
+    fun accept(dx: Float): Float {
+        if (started) return dx
+        displacement += dx
+        if (abs(displacement) <= threshold) return 0f
+        started = true
+        return displacement - displacement.coerceIn(-threshold, threshold)
+    }
+}
+
 // Photos per horizontal pixel. Vertical movement only changes subsequent deltas.
 internal fun scrubRate(total: Int, width: Float, precision: Int, step: Float): Float {
     val full = total / width

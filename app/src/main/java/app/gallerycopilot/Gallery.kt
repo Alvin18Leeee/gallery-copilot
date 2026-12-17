@@ -10,10 +10,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -31,10 +34,12 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -196,18 +201,20 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                         val count = deck.reviewed
                         val total = deck.subset.size
                         val album = deck.album
+                        val scrub = remember(deck, album, lib.revision, immersive) { ScrubState() }
+                        BackHandler(scrub.target != null && !scrub.confirming) { scrub.cancel() }
                         if (!immersive) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Image(painterResource(R.drawable.copilot), null, Modifier.size(34.dp))
                                 Text("  Gallery Copilot", fontWeight = FontWeight.Bold, fontSize = 18.sp,
                                     modifier = Modifier.weight(1f))
-                                TextButton({ review = true }) { Text("待清理  $stagedCount", color = coral) }
+                                TextButton({ review = true }, enabled = !scrub.active) { Text("待清理  $stagedCount", color = coral) }
                             }
                             if (lib.permission == 1) TextButton(grant) { Text("仅显示已授权照片 · 更改范围") }
                             var menu by remember { mutableStateOf(false) }
                             Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.weight(1f)) {
-                                    TextButton({ menu = true }) { Text((album ?: "全部照片") + "  ▾", maxLines = 1) }
+                                    TextButton({ menu = true }, enabled = !scrub.active) { Text((album ?: "全部照片") + "  ▾", maxLines = 1) }
                                     DropdownMenu(menu, { menu = false }) {
                                         (listOf(null) + deck.albums).forEach { name ->
                                             DropdownMenuItem({ Text(name ?: "全部照片") }, {
@@ -219,7 +226,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                                     }
                                 }
                                 var options by remember { mutableStateOf(false) }
-                                TextButton({ options = true }) {
+                                TextButton({ options = true }, enabled = !scrub.active) {
                                     Text("已整理  $count / $total  ▾", color = muted, fontSize = 13.sp)
                                 }
                                 if (options) AlertDialog(onDismissRequest = { options = false },
@@ -232,15 +239,14 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                                         TextButton({ lib.save(deck.restart()); options = false }) { Text("重新清理", color = coral) }
                                     })
                             }
-                            LinearProgressIndicator({ count.toFloat() / total },
-                                Modifier.fillMaxWidth().clip(round), trackColor = panel, gapSize = 0.dp, drawStopIndicator = {})
+                            key(deck, album, lib.revision) { QueueProgress(deck, lib, scrub) }
                         }
                         val photo = deck.current
                         var button by remember(deck, album, photo?.previewKey) { mutableStateOf<Move?>(null) }
                         var returning by remember(deck, album) { mutableStateOf<String?>(null) }
                         val incoming = returning != null && returning == photo?.key
                         val act: (Move, Boolean) -> Unit = { move, fromSwipe ->
-                            if (viewing.value == null && deck.current == photo && lib.requested == null &&
+                            if (!scrub.active && viewing.value == null && deck.current == photo && lib.requested == null &&
                                 (returning == null || returning != photo?.key)) {
                                 if (move == Move.Favorite && photo != null) favorite(photo)
                                 else {
@@ -267,7 +273,15 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                             } else key(photo.previewKey, album) {
                                 Swipe(photo, deck.next, deck.undoTarget,
                                     constraints.maxWidth, constraints.maxHeight, incoming, { returning = null },
-                                    button, { button = null }, screen, viewing, act)
+                                    button, { button = null }, screen, viewing, scrub.active, act)
+                            }
+                            if (scrub.active) {
+                                // Keep touches on the pending preview away from the photo gestures.
+                                Box(Modifier.matchParentSize().pointerInput(Unit) {
+                                    awaitEachGesture { awaitFirstDown().consume() }
+                                })
+                                if (scrub.dragging) CancelScrubZone(scrub)
+                                else if (!scrub.confirming) PendingScrubActions(scrub, count)
                             }
                         }
                         if (!immersive) {
@@ -292,7 +306,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                                             if (photo == null) act(m, false)
                                             else if (!incoming && button == null && lib.requested == null) button = m
                                         }, Modifier.weight(1f).height(52.dp),
-                                            enabled = if (m == Move.Undo) deck.reviewed > 0 else photo != null,
+                                            enabled = !scrub.active && (if (m == Move.Undo) deck.reviewed > 0 else photo != null),
                                             contentPadding = PaddingValues(0.dp),
                                             colors = actionColors(m, photo?.favorite == true)) { Text(label, fontSize = 13.sp) }
                                     }
@@ -308,7 +322,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
 @Composable
 private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, height: Int,
                   incoming: Boolean, landed: () -> Unit, button: Move?, consumed: () -> Unit,
-                  screen: IntSize, viewing: ViewerState,
+                  screen: IntSize, viewing: ViewerState, scrubbing: Boolean,
                   act: (Move, Boolean) -> Unit) {
     val resolver = LocalContext.current.contentResolver
     val clip by produceState<Clip?>(null, photo.previewKey) { value = findClip(resolver, photo) }
@@ -320,6 +334,8 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
     val minSpeed = with(LocalDensity.current) { 60.dp.toPx() }
     var flight by remember { mutableStateOf<Flight?>(null) }
     val progress = remember { Animatable(0f) }
+    val scrubFraction = animateFloatAsState(if (scrubbing) 1f else 0f, tween(240), label = "Scrub blur")
+    val softening by remember { derivedStateOf { scrubFraction.value > 0f } }
     val arrival = remember { Animatable(if (incoming) 0f else 1f) }
     var ready by remember { mutableStateOf(false) }
     LaunchedEffect(incoming, ready) {
@@ -378,7 +394,7 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
         }
         Box(Modifier.fillMaxSize().clearAndSetSemantics {}.graphicsLayer {
             alpha = reveal()
-        }, Alignment.Center) { Picture(underneath, screen.width, screen.height, reveal = reveal) }
+        }, Alignment.Center) { Picture(underneath, screen.width, screen.height, blurRadius = { previewBlur(reveal()) }) }
     }
     val view = LocalView.current
     // Keep the pointer coroutine alive while the toolbar and system bars disappear.
@@ -516,7 +532,10 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
             scaleX = zoom.scale
             scaleY = zoom.scale
         }, Alignment.Center) {
-            Picture(photo, screen.width, screen.height, reveal = if (incoming) ({ arrival.value }) else null) {
+            val blurRadius: (() -> Float)? = if (incoming || softening) {
+                { reviewBlur(arrival.value, scrubFraction.value) }
+            } else null
+            Picture(photo, screen.width, screen.height, blurRadius = blurRadius) {
                 if (it > 0f) aspect = it
                 ready = true
             }
@@ -545,7 +564,7 @@ private val previews = object : android.util.LruCache<String, android.graphics.B
 }
 
 @Composable
-private fun Picture(photo: Photo, width: Int, height: Int = 0, reveal: (() -> Float)? = null,
+private fun Picture(photo: Photo, width: Int, height: Int = 0, blurRadius: (() -> Float)? = null,
                     onAspect: ((Float) -> Unit)? = null) {
     val resolver = LocalContext.current.contentResolver
     var failed by remember(photo.previewKey) { mutableStateOf(false) }
@@ -577,14 +596,14 @@ private fun Picture(photo: Photo, width: Int, height: Int = 0, reveal: (() -> Fl
         // sampling at the edge and does not bound the RenderEffect's output.
         val frame = if (height == 0) Modifier.fillMaxSize()
             else Modifier.aspectRatio(image.width.toFloat() / image.height).clipToBounds()
-        val layer = if (reveal != null && Build.VERSION.SDK_INT >= 31) frame.graphicsLayer {
-            val radius = previewBlur(reveal()).dp.toPx()
+        val layer = if (blurRadius != null && Build.VERSION.SDK_INT >= 31) frame.graphicsLayer {
+            val radius = blurRadius().dp.toPx()
             renderEffect = if (radius > .1f) BlurEffect(radius, radius, TileMode.Clamp) else null
         } else frame
         Image(image, "照片", layer,
             contentScale = if (height == 0) ContentScale.Crop else ContentScale.FillBounds,
             filterQuality = FilterQuality.Medium)
-        if (reveal != null && Build.VERSION.SDK_INT < 31) {
+        if (blurRadius != null && Build.VERSION.SDK_INT < 31) {
             // Android 11 lacks RenderEffect. Precompute one soft layer off the UI thread.
             val soft by produceState<ImageBitmap?>(null, image) {
                 value = withContext(Dispatchers.Default) {
@@ -595,7 +614,7 @@ private fun Picture(photo: Photo, width: Int, height: Int = 0, reveal: (() -> Fl
             }
             soft?.let {
                 Image(it, null, frame.graphicsLayer {
-                    alpha = (previewBlur(reveal()) / 4f).coerceIn(0f, 1f)
+                    alpha = (blurRadius() / 4f).coerceIn(0f, 1f)
                 }, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low)
             }
         }
@@ -639,4 +658,229 @@ private fun ColumnScope.Review(photos: List<Photo>, deck: Deck, lib: Library, ba
         colors = ButtonDefaults.buttonColors(coral, ink)) {
         Text("移入回收站  ·  ${batch.size} 张  /  " + Formatter.formatShortFileSize(ctx, batch.sumOf { it.bytes }))
     }
+}
+
+internal class ScrubState {
+    var preview by mutableStateOf<Int?>(null)
+    var target by mutableStateOf<Int?>(null)
+        private set
+    var confirming by mutableStateOf(false)
+        private set
+    val dragging by derivedStateOf { preview != null }
+    val active by derivedStateOf { dragging || target != null }
+    var barOrigin = Offset.Zero
+    var cancelBounds = Rect.Zero
+    var cancelling by mutableStateOf(false)
+
+    fun begin(start: Int): Int {
+        val initial = target ?: start
+        preview = initial
+        target = null
+        return initial
+    }
+
+    fun confirm() {
+        if (target != null) confirming = true
+    }
+
+    fun cancel() {
+        confirming = false
+        target = null
+    }
+
+    fun finish(start: Int, cancelled: Boolean) {
+        val destination = preview ?: return
+        if (!cancelled && !cancelling && destination != start) target = destination
+        preview = null
+        cancelling = false
+        cancelBounds = Rect.Zero
+    }
+}
+
+@Composable
+private fun BoxScope.PendingScrubActions(scrub: ScrubState, start: Int) {
+    val destination = scrub.target ?: return
+    val label = if (destination < start) "重新整理 ${start - destination} 张" else "跳过 ${destination - start} 张"
+    Row(Modifier.align(BiasAlignment(0f, .46f)).background(ink.copy(alpha = .9f), RoundedCornerShape(32.dp))
+        .padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        TextButton(scrub::cancel) { Text("取消", color = Color.White) }
+        Button(scrub::confirm) { Text(label) }
+    }
+}
+
+@Composable
+private fun BoxScope.CancelScrubZone(scrub: ScrubState) {
+    val inside = scrub.cancelling
+    val shape = RoundedCornerShape(32.dp)
+    Box(Modifier.align(BiasAlignment(0f, .46f)).size(176.dp, 64.dp)
+        .onGloballyPositioned { scrub.cancelBounds = it.boundsInRoot() }
+        .background(if (inside) coral else ink.copy(alpha = .86f), shape)
+        .border(1.dp, if (inside) coral else muted, shape),
+        contentAlignment = Alignment.Center) {
+        Text(if (inside) "松手取消" else "拖到这里取消",
+            color = if (inside) ink else Color.White, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun QueueProgress(deck: Deck, lib: Library, scrub: ScrubState) {
+    val haptics = LocalHapticFeedback.current
+    var pressed by remember { mutableStateOf(false) }
+    val total = deck.subset.size
+    val start = deck.reviewed
+    var preview by scrub::preview
+    val target = scrub.target
+    val tick = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackType.SegmentTick else HapticFeedbackType.TextHandleMove
+    var precision by remember { mutableIntStateOf(0) }
+    val index = preview ?: target ?: start
+    val active = scrub.active && !scrub.confirming
+    val growing = pressed || active
+    val thickness by animateFloatAsState(if (growing) 8f else 4f,
+        tween(if (growing) LocalViewConfiguration.current.longPressTimeoutMillis.toInt() else 180),
+        label = "Progress thickness")
+    val rounding by animateFloatAsState(if (active) 1f else 0f, tween(140), label = "Progress marker")
+    // Keep the original track footprint while giving long presses a larger target.
+    Box(Modifier.fillMaxWidth().height(4.dp).zIndex(1f)) {
+        Canvas(Modifier.fillMaxWidth().requiredHeight(32.dp)
+            .onGloballyPositioned { scrub.barOrigin = it.localToRoot(Offset.Zero) }
+            .progressSemantics(index.toFloat() / total)
+            .pointerInput(lib.requested) {
+                if (lib.requested != null) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        pressed = false
+                    }
+                }
+            }
+            .pointerInput(start, total, lib.requested) {
+                if (lib.requested != null) return@pointerInput
+                val inset = 2.dp.toPx()
+                val width = (size.width - 2 * inset).coerceAtLeast(1f)
+                var originY = 0f
+                lateinit var cursor: ScrubCursor
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { point ->
+                        originY = point.y
+                        val initial = scrub.begin(start)
+                        cursor = ScrubCursor(start, total, maxOf(viewConfiguration.touchSlop, 20.dp.toPx()), initial)
+                        precision = 0
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
+                    onDragCancel = { scrub.finish(start, cancelled = true) },
+                    onDragEnd = { scrub.finish(start, cancelled = false) }
+                ) { change, delta ->
+                    val wasInside = scrub.cancelling
+                    scrub.cancelling = scrub.barOrigin + change.position in scrub.cancelBounds
+                    if (scrub.cancelling != wasInside) haptics.performHapticFeedback(tick)
+                    if (scrub.cancelling || wasInside) return@detectDragGesturesAfterLongPress
+                    val depth = change.position.y - originY
+                    precision = when {
+                        depth <= -40.dp.toPx() -> -1
+                        depth >= 144.dp.toPx() -> 2
+                        depth >= 56.dp.toPx() -> 1
+                        else -> 0
+                    }
+                    val rate = scrubRate(total, width, precision, 18.dp.toPx())
+                    val next = cursor.move(delta.x, rate)
+                    if (reachedScrubAnchor(start, preview ?: start, next)) {
+                        haptics.performHapticFeedback(tick)
+                    }
+                    preview = next
+                }
+            }) {
+            val stroke = thickness.dp.toPx()
+            val side = stroke + rounding * 2.dp.toPx()
+            val left = Offset(side / 2, center.y)
+            val right = Offset(size.width - left.x, center.y)
+            val thumb = left + (right - left) * (index.toFloat() / total)
+            drawLine(panel, left, right, stroke, StrokeCap.Round)
+            drawLine(mint, left, thumb, stroke, StrokeCap.Round)
+            if (active) {
+                // Extend above and below the thumb so the anchor stays visible at rest.
+                val anchor = left + (right - left) * (start.toFloat() / total)
+                val tick = Offset(0f, 7.dp.toPx())
+                drawLine(Color(0xFFD2D6DC), anchor - tick, anchor + tick, 3.dp.toPx(), StrokeCap.Round)
+            }
+            drawRoundRect(Color(0xFF439F86), thumb - Offset(side / 2, side / 2),
+                androidx.compose.ui.geometry.Size(side, side), CornerRadius(side * rounding / 2))
+        }
+        if (active) {
+            Column(Modifier.matchParentSize().wrapContentHeight(Alignment.Top, unbounded = true)
+                .offset(y = 12.dp).padding(horizontal = 8.dp).background(panel, round).padding(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                val label = if (index == total) "队列末尾" else "第 ${index + 1} 张 / $total"
+                val mode = if (!scrub.dragging) "长按进度条继续调整" else when (precision) {
+                    -1 -> "快速调节"
+                    2 -> "逐张微调"
+                    1 -> "慢速 · 继续下拉可微调"
+                    else -> "上拉加速 · 下拉微调"
+                }
+                Text("$label  ·  $mode", fontSize = 13.sp, color = mint)
+                Row(Modifier.padding(top = 6.dp).heightIn(max = 76.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (i in index - 2..index + 2) {
+                        val p = deck.photoAt(i)
+                        val shape = RoundedCornerShape(10.dp)
+                        Box(Modifier.weight(1f).aspectRatio(1f).clip(shape).background(ink)
+                            .then(if (i == index) Modifier.border(2.dp, mint, shape) else Modifier),
+                            Alignment.Center) {
+                            if (p != null) key(p.previewKey) { Picture(p, 180) }
+                            else if (i == total) Text("末尾", color = muted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (scrub.confirming && target != null) {
+        SeekDialog(deck, target, scrub::cancel) { persist, stage ->
+            scrub.cancel()
+            lib.save(deck.seek(target, persist, stage))
+        }
+    }
+}
+
+@Composable
+private fun SeekDialog(deck: Deck, target: Int, cancel: () -> Unit, apply: (Boolean, Boolean) -> Unit) {
+    val forward = target > deck.reviewed
+    val count = kotlin.math.abs(target - deck.reviewed)
+    val staged = remember { if (forward) 0 else deck.stagedSince(target) }
+    var persist by remember { mutableStateOf<Boolean?>(null) }
+    val first = persist == null
+    val title = when {
+        first && forward -> "跳过 $count 张照片？"
+        first -> "重新整理 $count 张照片？"
+        forward -> "如何处理跳过的 $count 张？"
+        else -> "其中 $staged 张已在待清理中"
+    }
+    val description = when {
+        first -> {
+            val location = if (target == deck.subset.size) "将移至队列末尾。" else "将从第 ${target + 1} 张开始。"
+            location + "仅本次跳转不保存位置，待清理标记仍会保存。"
+        }
+        forward -> "加入待清理后仍可撤回，不会立即删除。"
+        else -> "是否保留这些照片的待清理标记？"
+    }
+    fun choose(second: Boolean) {
+        if (!first) apply(persist == true, second)
+        else if (forward || staged > 0) persist = second
+        else apply(second, false)
+    }
+    AlertDialog(onDismissRequest = cancel, title = { Text(title) }, text = { Text(description) },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                TextButton({ choose(false) }) {
+                    Text(when { first -> "仅本次"; forward -> "全部保留"; else -> "移出待清理" })
+                }
+                TextButton({ choose(true) }) {
+                    Text(when { first -> "下次也从这里继续"; forward -> "全部加入待清理"; else -> "保持待清理" })
+                }
+                TextButton(cancel) { Text("取消", color = muted) }
+            }
+        })
 }

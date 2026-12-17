@@ -17,7 +17,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -243,6 +242,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                                     constraints.maxWidth, constraints.maxHeight, incoming, { returning = null },
                                     button, { button = null }, screen, viewing, scrub.active, act)
                             }
+                            if (scrub.dragging) CancelScrubZone(scrub)
                         }
                         if (!immersive) {
                             val ctx = LocalContext.current
@@ -622,7 +622,32 @@ private fun ColumnScope.Review(photos: List<Photo>, deck: Deck, lib: Library, ba
 private class ScrubState {
     var preview by mutableStateOf<Int?>(null)
     var target by mutableStateOf<Int?>(null)
-    val active by derivedStateOf { preview != null || target != null }
+    val dragging by derivedStateOf { preview != null }
+    val active by derivedStateOf { dragging || target != null }
+    var barOrigin = Offset.Zero
+    var cancelBounds = Rect.Zero
+    var cancelling by mutableStateOf(false)
+
+    fun finish(start: Int, cancelled: Boolean) {
+        if (!cancelled && !cancelling && preview != start) target = preview
+        preview = null
+        cancelling = false
+        cancelBounds = Rect.Zero
+    }
+}
+
+@Composable
+private fun BoxScope.CancelScrubZone(scrub: ScrubState) {
+    val inside = scrub.cancelling
+    val shape = RoundedCornerShape(32.dp)
+    Box(Modifier.align(BiasAlignment(0f, .46f)).size(176.dp, 64.dp)
+        .onGloballyPositioned { scrub.cancelBounds = it.boundsInRoot() }
+        .background(if (inside) coral else ink.copy(alpha = .86f), shape)
+        .border(1.dp, if (inside) coral else muted, shape),
+        contentAlignment = Alignment.Center) {
+        Text(if (inside) "松手取消" else "拖到这里取消",
+            color = if (inside) ink else Color.White, fontWeight = FontWeight.Medium)
+    }
 }
 
 @Composable
@@ -644,6 +669,7 @@ private fun QueueProgress(deck: Deck, lib: Library, scrub: ScrubState) {
     // Keep the original track footprint while giving long presses a larger target.
     Box(Modifier.fillMaxWidth().height(4.dp).zIndex(1f)) {
         Canvas(Modifier.fillMaxWidth().requiredHeight(32.dp)
+            .onGloballyPositioned { scrub.barOrigin = it.localToRoot(Offset.Zero) }
             .progressSemantics(index.toFloat() / total)
             .pointerInput(lib.requested) {
                 if (lib.requested != null) return@pointerInput
@@ -661,26 +687,22 @@ private fun QueueProgress(deck: Deck, lib: Library, scrub: ScrubState) {
                 if (lib.requested != null) return@pointerInput
                 val inset = 2.dp.toPx()
                 val width = (size.width - 2 * inset).coerceAtLeast(1f)
-                var position = 0f
                 var originY = 0f
-                lateinit var gate: ScrubStart
+                lateinit var cursor: ScrubCursor
                 detectDragGesturesAfterLongPress(
                     onDragStart = { point ->
                         originY = point.y
-                        gate = ScrubStart(maxOf(viewConfiguration.touchSlop, 12.dp.toPx()))
+                        cursor = ScrubCursor(start, total, maxOf(viewConfiguration.touchSlop, 12.dp.toPx()))
                         precision = 0
-                        position = start.toFloat()
                         preview = start
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
-                    onDragCancel = {
-                        preview = null
-                    },
-                    onDragEnd = {
-                        if (preview != start) target = preview
-                        preview = null
-                    }
+                    onDragCancel = { scrub.finish(start, cancelled = true) },
+                    onDragEnd = { scrub.finish(start, cancelled = false) }
                 ) { change, delta ->
+                    val wasInside = scrub.cancelling
+                    scrub.cancelling = scrub.barOrigin + change.position in scrub.cancelBounds
+                    if (scrub.cancelling || wasInside) return@detectDragGesturesAfterLongPress
                     val depth = change.position.y - originY
                     precision = when {
                         depth <= -40.dp.toPx() -> -1
@@ -689,8 +711,7 @@ private fun QueueProgress(deck: Deck, lib: Library, scrub: ScrubState) {
                         else -> 0
                     }
                     val rate = scrubRate(total, width, precision, 18.dp.toPx())
-                    position = (position + gate.accept(delta.x) * rate).coerceIn(0f, total.toFloat())
-                    val next = position.roundToInt()
+                    val next = cursor.move(delta.x, rate)
                     if (reachedScrubAnchor(start, preview ?: start, next)) {
                         haptics.performHapticFeedback(if (Build.VERSION.SDK_INT >= 34)
                             HapticFeedbackType.SegmentTick else HapticFeedbackType.TextHandleMove)

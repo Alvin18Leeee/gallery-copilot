@@ -26,6 +26,26 @@ class SeekTest {
         assertTrue(reachedScrubAnchor(20, 19, 20))
     }
 
+    @Test fun returningToAnchorRearmsJitterFilterInBothDirections() {
+        val cursor = ScrubCursor(50, 100, 12f)
+        repeat(3) {
+            assertEquals(53, cursor.move(15f, 1f))
+            assertEquals(50, cursor.move(-2.6f, 1f))
+            assertEquals(50, cursor.move(-11f, 1f))
+            assertEquals(49, cursor.move(-2f, 1f))
+            assertEquals(50, cursor.move(1f, 1f))
+            assertEquals(50, cursor.move(6f, 1f))
+            assertEquals(50, cursor.move(-6f, 1f))
+        }
+    }
+
+    @Test fun draggingBeyondQueueStartCannotBypassJitterFilter() {
+        val cursor = ScrubCursor(0, 100, 12f)
+        assertEquals(0, cursor.move(-40f, 1f))
+        assertEquals(0, cursor.move(10f, 1f))
+        assertEquals(1, cursor.move(3f, 1f))
+    }
+
     @Test fun initialJitterIsDiscardedWithoutLosingLaterFineAdjustments() {
         for (sign in listOf(-1f, 1f)) {
             val gate = ScrubStart(12f)

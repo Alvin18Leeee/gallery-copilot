@@ -1,6 +1,7 @@
 package app.gallerycopilot
 
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 data class Photo(val uri: String, val version: String, val album: String,
                  val date: Long, val bytes: Long, val favorite: Boolean = false,
@@ -54,7 +55,7 @@ fun dragPreview(x: Float, y: Float, next: Photo?, previous: Photo?): Photo? = wh
 internal fun reviewBlur(arrival: Float, scrubFraction: Float) =
     maxOf(previewBlur(arrival), 7f * scrubFraction)
 
-// Ignore net horizontal jitter only until the first deliberate movement.
+// Ignore net horizontal jitter each time the user starts from the anchor.
 internal class ScrubStart(private val threshold: Float) {
     private var displacement = 0f
     private var started = false
@@ -65,6 +66,24 @@ internal class ScrubStart(private val threshold: Float) {
         if (abs(displacement) <= threshold) return 0f
         started = true
         return displacement - displacement.coerceIn(-threshold, threshold)
+    }
+}
+
+internal class ScrubCursor(private val start: Int, private val total: Int, private val threshold: Float) {
+    private var gate = ScrubStart(threshold)
+    private var position = start.toFloat()
+
+    fun move(dx: Float, rate: Float): Int {
+        val previous = position.roundToInt()
+        val raw = position + gate.accept(dx) * rate
+        position = raw.coerceIn(0f, total.toFloat())
+        val next = position.roundToInt()
+        if (next == start && (previous != start || raw != position)) {
+            // Discard fractional drift as well as the previous start threshold.
+            position = start.toFloat()
+            gate = ScrubStart(threshold)
+        }
+        return next
     }
 }
 

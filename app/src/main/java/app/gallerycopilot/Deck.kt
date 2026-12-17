@@ -52,7 +52,8 @@ fun dragPreview(x: Float, y: Float, next: Photo?, previous: Photo?): Photo? = wh
 }
 
 class Deck(photos: List<Photo>, saved: Map<String, Long>) {
-    private val entries = photos.toMutableList()
+    // Photo.date already falls back to date_added. Stable ties keep MediaStore's order.
+    private val entries = photos.toMutableList().apply { sortByDescending { it.date } }
     val photos: List<Photo> get() = entries
     private val decisions = saved.toMutableMap()
     private var sequence = saved.values.maxOfOrNull { abs(it) } ?: 0L

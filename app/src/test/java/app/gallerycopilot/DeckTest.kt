@@ -10,6 +10,20 @@ class DeckTest {
     private val photos = listOf(a, b, c)
     private val deck = Deck(photos, emptyMap())
 
+    @Test fun reviewUsesCaptureOrFallbackDateAndKeepsMediaOrderForTies() {
+        val imported = a.copy(date = 1000L)
+        val undated = b.copy(date = 2000L, hasCaptureTime = false)
+        val recent = c.copy(date = 3000L)
+        val tied = recent.copy(uri = "d")
+        val loaded = Deck(listOf(imported, undated, recent, tied), mapOf(recent.key to 1L))
+        assertEquals(listOf(recent, tied, undated, imported), loaded.photos)
+        assertEquals(tied, loaded.current)
+        assertEquals(undated, loaded.next)
+        loaded.album = "Camera"
+        assertEquals(tied, loaded.current)
+        assertEquals(imported, loaded.next)
+    }
+
     private fun preview(x: Float, y: Float = 0f) = dragPreview(x, y, deck.next, deck.undoTarget)
 
     @Test fun rightDragShowsUndoTargetEvenBeforeThreshold() {

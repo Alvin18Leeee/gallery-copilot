@@ -633,10 +633,8 @@ private fun QueueProgress(deck: Deck, lib: Library) {
                         originY = point.y
                         dragged = false
                         precision = 0
-                        val thumb = inset + width * start / total
-                        position = if (kotlin.math.abs(point.x - thumb) <= 12.dp.toPx()) start.toFloat()
-                            else ((point.x - inset) / width).coerceIn(0f, 1f) * total
-                        preview = position.roundToInt()
+                        position = start.toFloat()
+                        preview = start
                     },
                     onDragCancel = { preview = null },
                     onDragEnd = {

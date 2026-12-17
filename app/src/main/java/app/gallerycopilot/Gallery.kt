@@ -14,6 +14,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -200,8 +202,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                                         TextButton({ lib.save(deck.restart()); options = false }) { Text("重新清理", color = coral) }
                                     })
                             }
-                            LinearProgressIndicator({ count.toFloat() / total },
-                                Modifier.fillMaxWidth().clip(round), trackColor = panel, gapSize = 0.dp, drawStopIndicator = {})
+                            key(deck, album, lib.revision) { QueueProgress(deck, lib) }
                         }
                         val photo = deck.current
                         var button by remember(deck, album, photo?.previewKey) { mutableStateOf<Move?>(null) }
@@ -606,4 +607,136 @@ private fun ColumnScope.Review(photos: List<Photo>, deck: Deck, lib: Library, ba
         colors = ButtonDefaults.buttonColors(coral, ink)) {
         Text("移入回收站  ·  ${batch.size} 张  /  " + Formatter.formatShortFileSize(ctx, batch.sumOf { it.bytes }))
     }
+}
+
+@Composable
+private fun QueueProgress(deck: Deck, lib: Library) {
+    val total = deck.subset.size
+    val start = deck.reviewed
+    var preview by remember { mutableStateOf<Int?>(null) }
+    var target by remember { mutableStateOf<Int?>(null) }
+    var precision by remember { mutableIntStateOf(0) }
+    val index = preview ?: target ?: start
+    Box(Modifier.fillMaxWidth().zIndex(1f)) {
+        Canvas(Modifier.fillMaxWidth().height(40.dp)
+            .progressSemantics(index.toFloat() / total)
+            .pointerInput(start, total, lib.requested) {
+                if (lib.requested != null) return@pointerInput
+                val inset = 10.dp.toPx()
+                val width = (size.width - 2 * inset).coerceAtLeast(1f)
+                var position = 0f
+                var originY = 0f
+                var dragged = false
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { point ->
+                        originY = point.y
+                        dragged = false
+                        precision = 0
+                        val thumb = inset + width * start / total
+                        position = if (kotlin.math.abs(point.x - thumb) <= 12.dp.toPx()) start.toFloat()
+                            else ((point.x - inset) / width).coerceIn(0f, 1f) * total
+                        preview = position.roundToInt()
+                    },
+                    onDragCancel = { preview = null },
+                    onDragEnd = {
+                        if (dragged && preview != start) target = preview
+                        preview = null
+                    }
+                ) { change, delta ->
+                    val depth = change.position.y - originY
+                    precision = when {
+                        depth >= 144.dp.toPx() -> 2
+                        depth >= 56.dp.toPx() -> 1
+                        else -> 0
+                    }
+                    val rate = when (precision) {
+                        2 -> minOf(total / width / 8, 1f / 18.dp.toPx())
+                        1 -> total / width / 4
+                        else -> total / width
+                    }
+                    if (delta.x != 0f) dragged = true
+                    position = (position + delta.x * rate).coerceIn(0f, total.toFloat())
+                    preview = position.roundToInt()
+                }
+            }) {
+            val left = Offset(10.dp.toPx(), center.y)
+            val right = Offset(size.width - left.x, center.y)
+            val thumb = left + (right - left) * (index.toFloat() / total)
+            drawLine(panel, left, right, 4.dp.toPx(), StrokeCap.Round)
+            drawLine(mint, left, thumb, 4.dp.toPx(), StrokeCap.Round)
+            drawCircle(mint, (if (preview == null) 6.dp else 9.dp).toPx(), thumb)
+        }
+        if (preview != null) {
+            Column(Modifier.matchParentSize().wrapContentHeight(Alignment.Top, unbounded = true)
+                .offset(y = 36.dp).padding(horizontal = 8.dp).background(panel, round).padding(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                val label = if (index == total) "队列末尾" else "第 ${index + 1} 张 / $total"
+                val mode = when (precision) {
+                    2 -> "逐张微调"
+                    1 -> "慢速 · 继续下拉可微调"
+                    else -> "下拉可微调"
+                }
+                Text("$label  ·  $mode", fontSize = 13.sp, color = mint)
+                Row(Modifier.padding(top = 6.dp).heightIn(max = 76.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (i in index - 2..index + 2) {
+                        val p = deck.photoAt(i)
+                        val shape = RoundedCornerShape(10.dp)
+                        Box(Modifier.weight(1f).aspectRatio(1f).clip(shape).background(ink)
+                            .then(if (i == index) Modifier.border(2.dp, mint, shape) else Modifier),
+                            Alignment.Center) {
+                            if (p != null) key(p.previewKey) { Picture(p, 180) }
+                            else if (i == total) Text("末尾", color = muted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    target?.let { destination ->
+        SeekDialog(deck, destination, { target = null }) { persist, stage ->
+            target = null
+            lib.save(deck.seek(destination, persist, stage))
+        }
+    }
+}
+
+@Composable
+private fun SeekDialog(deck: Deck, target: Int, cancel: () -> Unit, apply: (Boolean, Boolean) -> Unit) {
+    val forward = target > deck.reviewed
+    val count = kotlin.math.abs(target - deck.reviewed)
+    val staged = remember { if (forward) 0 else deck.stagedSince(target) }
+    var persist by remember { mutableStateOf<Boolean?>(null) }
+    val first = persist == null
+    val title = when {
+        first && forward -> "跳过 $count 张照片？"
+        first -> "重新整理 $count 张照片？"
+        forward -> "如何处理跳过的 $count 张？"
+        else -> "其中 $staged 张已在待清理中"
+    }
+    val description = when {
+        first -> {
+            val location = if (target == deck.subset.size) "将移至队列末尾。" else "将从第 ${target + 1} 张开始。"
+            location + "仅本次跳转不保存位置，待清理标记仍会保存。"
+        }
+        forward -> "加入待清理后仍可撤回，不会立即删除。"
+        else -> "是否保留这些照片的待清理标记？"
+    }
+    fun choose(second: Boolean) {
+        if (!first) apply(persist == true, second)
+        else if (forward || staged > 0) persist = second
+        else apply(second, false)
+    }
+    AlertDialog(onDismissRequest = cancel, title = { Text(title) }, text = { Text(description) },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                TextButton({ choose(false) }) {
+                    Text(when { first -> "仅本次"; forward -> "全部保留"; else -> "移出待清理" })
+                }
+                TextButton({ choose(true) }) {
+                    Text(when { first -> "下次也从这里继续"; forward -> "全部加入待清理"; else -> "保持待清理" })
+                }
+                TextButton(cancel) { Text("取消", color = muted) }
+            }
+        })
 }

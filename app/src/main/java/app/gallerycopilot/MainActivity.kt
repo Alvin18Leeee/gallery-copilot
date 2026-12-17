@@ -136,7 +136,7 @@ class Library(app: Application) : AndroidViewModel(app) {
                 if (deck !== originalDeck) return@launch
                 if (updated == null || !originalDeck.updateFavorite(photo, updated)) {
                     load(permission)
-                } else revision++
+                } else save(listOf(photo, updated))
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -161,8 +161,7 @@ class Library(app: Application) : AndroidViewModel(app) {
             try {
                 deck = withContext(Dispatchers.IO) {
                     val photos = readPhotos()
-                    val saved = prefs.all.mapNotNull { (k,v) -> (v as? Long)?.let { k to it } }.toMap()
-                    Deck(photos, saved).apply {
+                    savedDeck(photos).apply {
                         if (filter in albums) album = filter
                     }
                 }
@@ -176,9 +175,23 @@ class Library(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    internal fun savedDeck(photos: List<Photo>): Deck {
+        val decisions = mutableMapOf<String, Long>()
+        val ranks = mutableMapOf<String, Long>()
+        prefs.all.forEach { (key, value) ->
+            if (value is Long) {
+                if (key.startsWith("queue:")) ranks[key.removePrefix("queue:")] = value
+                else decisions[key] = value
+            }
+        }
+        return Deck(photos, decisions, ranks)
+    }
+
     fun save(changed: List<Photo>) {
         val editor = prefs.edit()
         changed.forEach { p ->
+            val rank = deck?.rank(p)
+            if (rank == null) editor.remove("queue:${p.key}") else editor.putLong("queue:${p.key}", rank)
             val value = deck?.value(p)
             if (value == null) editor.remove(p.key) else editor.putLong(p.key, value)
         }
@@ -188,7 +201,7 @@ class Library(app: Application) : AndroidViewModel(app) {
 
     fun confirmed() {
         val editor = prefs.edit()
-        submitted.forEach { editor.remove(it.key) }
+        submitted.forEach { editor.remove(it.key).remove("queue:${it.key}") }
         editor.apply()
         submitted = emptyList()
     }

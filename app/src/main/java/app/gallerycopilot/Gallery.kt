@@ -10,11 +10,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -33,10 +35,12 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -166,6 +170,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                         val count = deck.reviewed
                         val total = deck.subset.size
                         val album = deck.album
+                        var scrubbing by remember(deck, album, lib.revision, immersive) { mutableStateOf(false) }
                         if (!immersive) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Image(painterResource(R.drawable.copilot), null, Modifier.size(34.dp))
@@ -202,7 +207,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                                         TextButton({ lib.save(deck.restart()); options = false }) { Text("重新清理", color = coral) }
                                     })
                             }
-                            key(deck, album, lib.revision) { QueueProgress(deck, lib) }
+                            key(deck, album, lib.revision) { QueueProgress(deck, lib) { scrubbing = it } }
                         }
                         val photo = deck.current
                         var button by remember(deck, album, photo?.previewKey) { mutableStateOf<Move?>(null) }
@@ -236,7 +241,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                             } else key(photo.previewKey, album) {
                                 Swipe(photo, deck.next, deck.undoTarget,
                                     constraints.maxWidth, constraints.maxHeight, incoming, { returning = null },
-                                    button, { button = null }, screen, viewing, act)
+                                    button, { button = null }, screen, viewing, scrubbing, act)
                             }
                         }
                         if (!immersive) {
@@ -277,7 +282,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
 @Composable
 private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, height: Int,
                   incoming: Boolean, landed: () -> Unit, button: Move?, consumed: () -> Unit,
-                  screen: IntSize, viewing: ViewerState,
+                  screen: IntSize, viewing: ViewerState, scrubbing: Boolean,
                   act: (Move, Boolean) -> Unit) {
     val resolver = LocalContext.current.contentResolver
     val clip by produceState<Clip?>(null, photo.previewKey) { value = findClip(resolver, photo) }
@@ -289,6 +294,8 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
     val minSpeed = with(LocalDensity.current) { 60.dp.toPx() }
     var flight by remember { mutableStateOf<Flight?>(null) }
     val progress = remember { Animatable(0f) }
+    val clarity = animateFloatAsState(if (scrubbing) 0f else 1f, tween(240), label = "Photo clarity")
+    val softening by remember { derivedStateOf { clarity.value < 1f } }
     val arrival = remember { Animatable(if (incoming) 0f else 1f) }
     var ready by remember { mutableStateOf(false) }
     LaunchedEffect(incoming, ready) {
@@ -484,7 +491,10 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
             scaleX = zoom.scale
             scaleY = zoom.scale
         }, Alignment.Center) {
-            Picture(photo, screen.width, screen.height, reveal = if (incoming) ({ arrival.value }) else null) {
+            val reveal: (() -> Float)? = if (incoming || softening) {
+                { minOf(arrival.value, clarity.value) }
+            } else null
+            Picture(photo, screen.width, screen.height, reveal = reveal) {
                 if (it > 0f) aspect = it
                 ready = true
             }
@@ -610,17 +620,37 @@ private fun ColumnScope.Review(photos: List<Photo>, deck: Deck, lib: Library, ba
 }
 
 @Composable
-private fun QueueProgress(deck: Deck, lib: Library) {
+private fun QueueProgress(deck: Deck, lib: Library, onScrubbing: (Boolean) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    var pressed by remember { mutableStateOf(false) }
     val total = deck.subset.size
     val start = deck.reviewed
     var preview by remember { mutableStateOf<Int?>(null) }
     var target by remember { mutableStateOf<Int?>(null) }
     var precision by remember { mutableIntStateOf(0) }
     val index = preview ?: target ?: start
+    val active = preview != null
+    val growing = pressed || active
+    val thickness by animateFloatAsState(if (growing) 8f else 4f,
+        tween(if (growing) LocalViewConfiguration.current.longPressTimeoutMillis.toInt() else 180),
+        label = "Progress thickness")
+    val rounding by animateFloatAsState(if (active) 1f else 0f, tween(140), label = "Progress marker")
     // Keep the original track footprint while giving long presses a larger target.
     Box(Modifier.fillMaxWidth().height(4.dp).zIndex(1f)) {
         Canvas(Modifier.fillMaxWidth().requiredHeight(32.dp)
             .progressSemantics(index.toFloat() / total)
+            .pointerInput(lib.requested) {
+                if (lib.requested != null) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        pressed = false
+                    }
+                }
+            }
             .pointerInput(start, total, lib.requested) {
                 if (lib.requested != null) return@pointerInput
                 val inset = 2.dp.toPx()
@@ -635,9 +665,15 @@ private fun QueueProgress(deck: Deck, lib: Library) {
                         precision = 0
                         position = start.toFloat()
                         preview = start
+                        onScrubbing(true)
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
-                    onDragCancel = { preview = null },
+                    onDragCancel = {
+                        preview = null
+                        onScrubbing(false)
+                    },
                     onDragEnd = {
+                        onScrubbing(false)
                         if (dragged && preview != start) target = preview
                         preview = null
                     }
@@ -655,14 +691,15 @@ private fun QueueProgress(deck: Deck, lib: Library) {
                     preview = position.roundToInt()
                 }
             }) {
-            val side = 4.dp.toPx()
+            val stroke = thickness.dp.toPx()
+            val side = stroke + rounding * 2.dp.toPx()
             val left = Offset(side / 2, center.y)
             val right = Offset(size.width - left.x, center.y)
             val thumb = left + (right - left) * (index.toFloat() / total)
-            drawLine(panel, left, right, side, StrokeCap.Round)
-            drawLine(mint, left, thumb, side, StrokeCap.Round)
-            drawRect(Color(0xFF439F86), thumb - Offset(side / 2, side / 2),
-                androidx.compose.ui.geometry.Size(side, side))
+            drawLine(panel, left, right, stroke, StrokeCap.Round)
+            drawLine(mint, left, thumb, stroke, StrokeCap.Round)
+            drawRoundRect(Color(0xFF439F86), thumb - Offset(side / 2, side / 2),
+                androidx.compose.ui.geometry.Size(side, side), CornerRadius(side * rounding / 2))
         }
         if (preview != null) {
             Column(Modifier.matchParentSize().wrapContentHeight(Alignment.Top, unbounded = true)

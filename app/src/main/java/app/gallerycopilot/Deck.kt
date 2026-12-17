@@ -51,6 +51,17 @@ fun dragPreview(x: Float, y: Float, next: Photo?, previous: Photo?): Photo? = wh
     else -> next
 }
 
+// Photos per horizontal pixel. Vertical movement only changes subsequent deltas.
+internal fun scrubRate(total: Int, width: Float, precision: Int, step: Float): Float {
+    val full = total / width
+    return when (precision) {
+        -1 -> full / 2
+        1 -> full / 24
+        2 -> minOf(full / 48, 1f / step)
+        else -> full / 6
+    }
+}
+
 class Deck(photos: List<Photo>, saved: Map<String, Long>, queued: Map<String, Long> = emptyMap()) {
     // A queued photo can still carry a staged flag. Older saves only have decisions.
     private val ranks = queued.toMutableMap()

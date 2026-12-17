@@ -617,12 +617,13 @@ private fun QueueProgress(deck: Deck, lib: Library) {
     var target by remember { mutableStateOf<Int?>(null) }
     var precision by remember { mutableIntStateOf(0) }
     val index = preview ?: target ?: start
-    Box(Modifier.fillMaxWidth().zIndex(1f)) {
-        Canvas(Modifier.fillMaxWidth().height(40.dp)
+    // Keep the original track footprint while giving long presses a larger target.
+    Box(Modifier.fillMaxWidth().height(4.dp).zIndex(1f)) {
+        Canvas(Modifier.fillMaxWidth().requiredHeight(32.dp)
             .progressSemantics(index.toFloat() / total)
             .pointerInput(start, total, lib.requested) {
                 if (lib.requested != null) return@pointerInput
-                val inset = 10.dp.toPx()
+                val inset = 2.dp.toPx()
                 val width = (size.width - 2 * inset).coerceAtLeast(1f)
                 var position = 0f
                 var originY = 0f
@@ -645,36 +646,36 @@ private fun QueueProgress(deck: Deck, lib: Library) {
                 ) { change, delta ->
                     val depth = change.position.y - originY
                     precision = when {
+                        depth <= -40.dp.toPx() -> -1
                         depth >= 144.dp.toPx() -> 2
                         depth >= 56.dp.toPx() -> 1
                         else -> 0
                     }
-                    val rate = when (precision) {
-                        2 -> minOf(total / width / 8, 1f / 18.dp.toPx())
-                        1 -> total / width / 4
-                        else -> total / width
-                    }
+                    val rate = scrubRate(total, width, precision, 18.dp.toPx())
                     if (delta.x != 0f) dragged = true
                     position = (position + delta.x * rate).coerceIn(0f, total.toFloat())
                     preview = position.roundToInt()
                 }
             }) {
-            val left = Offset(10.dp.toPx(), center.y)
+            val side = 4.dp.toPx()
+            val left = Offset(side / 2, center.y)
             val right = Offset(size.width - left.x, center.y)
             val thumb = left + (right - left) * (index.toFloat() / total)
-            drawLine(panel, left, right, 4.dp.toPx(), StrokeCap.Round)
-            drawLine(mint, left, thumb, 4.dp.toPx(), StrokeCap.Round)
-            drawCircle(mint, (if (preview == null) 6.dp else 9.dp).toPx(), thumb)
+            drawLine(panel, left, right, side, StrokeCap.Round)
+            drawLine(mint, left, thumb, side, StrokeCap.Round)
+            drawRect(Color(0xFF439F86), thumb - Offset(side / 2, side / 2),
+                androidx.compose.ui.geometry.Size(side, side))
         }
         if (preview != null) {
             Column(Modifier.matchParentSize().wrapContentHeight(Alignment.Top, unbounded = true)
-                .offset(y = 36.dp).padding(horizontal = 8.dp).background(panel, round).padding(10.dp),
+                .offset(y = 12.dp).padding(horizontal = 8.dp).background(panel, round).padding(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 val label = if (index == total) "队列末尾" else "第 ${index + 1} 张 / $total"
                 val mode = when (precision) {
+                    -1 -> "快速调节"
                     2 -> "逐张微调"
                     1 -> "慢速 · 继续下拉可微调"
-                    else -> "下拉可微调"
+                    else -> "上拉加速 · 下拉微调"
                 }
                 Text("$label  ·  $mode", fontSize = 13.sp, color = mint)
                 Row(Modifier.padding(top = 6.dp).heightIn(max = 76.dp),

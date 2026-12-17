@@ -18,10 +18,13 @@ data class Zoom(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
             x + (target.x - x) * progress, y + (target.y - y) * progress)
     }
 
-    fun doubleTap(width: Int, height: Int, aspect: Float): Zoom {
+    fun doubleTap(width: Int, height: Int, aspect: Float,
+                  focusX: Float = width / 2f, focusY: Float = height / 2f): Zoom {
         if (scale > 1f || width <= 0 || height <= 0 || aspect <= 0f) return Zoom()
         val ratio = aspect * height / width
-        return Zoom(maxOf(ratio, 1f / ratio))
+        val fillScale = maxOf(ratio, 1f / ratio)
+        val target = if (fillScale <= 1.001f) 2f else fillScale
+        return zoomTo(width, height, aspect, target, focusX, focusY, 0f, 0f)
     }
 
     fun change(width: Int, height: Int, aspect: Float, factor: Float,
@@ -29,10 +32,16 @@ data class Zoom(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
         // A wide panorama may need more than 5x to cover the viewport.
         val next = (scale * factor).coerceIn(1f, maxOf(scale, 5f))
         if (next <= 1.001f) return Zoom()
+        return zoomTo(width, height, aspect, next, focusX, focusY, dx, dy)
+    }
+
+    private fun zoomTo(width: Int, height: Int, aspect: Float, next: Float,
+                       focusX: Float, focusY: Float, dx: Float, dy: Float): Zoom {
         val w = minOf(width.toFloat(), height * aspect)
         val h = minOf(height.toFloat(), width / aspect)
         fun axis(offset: Float, focus: Float, pan: Float, size: Float, view: Int): Float {
-            val limit = maxOf(0f, (size * next - view) / 2f)
+            val limit = (size * next - view) / 2f
+            if (limit <= 0f) return 0f
             val center = focus - view / 2f
             return (center + (offset - center) * next / scale + pan).coerceIn(-limit, limit)
         }

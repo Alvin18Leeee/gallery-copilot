@@ -248,7 +248,9 @@ class DeckTest {
         assertEquals(Zoom(2f), filled)
         assertEquals(Zoom(), filled.doubleTap(1200, 1600, 1.5f))
         assertEquals(Zoom(1.5f), Zoom().doubleTap(1200, 1600, .5f))
-        assertEquals(Zoom(), Zoom().doubleTap(1200, 1600, .75f))
+        val alreadyFillsScreen = Zoom().doubleTap(1200, 1600, .75f)
+        assertEquals(Zoom(2f), alreadyFillsScreen)
+        assertEquals(Zoom(), alreadyFillsScreen.doubleTap(1200, 1600, .75f))
     }
 
     @Test fun fullScreenZoomUsesEntirePhoneAndAllowsPanning() {
@@ -258,6 +260,13 @@ class DeckTest {
         assertEquals(200f, moved.x, .01f)
         assertEquals(0f, moved.y, .01f)
         assertEquals(Zoom(), moved.change(1220, 2656, 4f / 3f, .2f, 610f, 1328f, 0f, 0f))
+    }
+
+    @Test fun doubleTapKeepsTheTappedPointInPlaceWithinPhotoBounds() {
+        val fit = Zoom()
+        assertEquals(Zoom(2f, 300f, -400f), fit.doubleTap(1200, 1600, .75f, 300f, 1200f))
+        assertEquals(Zoom(2f, 300f, 0f), fit.doubleTap(1200, 1600, 1.5f, 300f, 1200f))
+        assertEquals(Zoom(8f, 4200f, 0f), fit.doubleTap(1200, 1600, 6f, 0f, 800f))
     }
 
     @Test fun panoramaCanPanAtFullCoverage() {

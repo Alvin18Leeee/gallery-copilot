@@ -74,11 +74,43 @@ private val round = RoundedCornerShape(22.dp)
 
 private class ViewerState {
     var value by mutableStateOf<Zoom?>(null)
+    val immersive by derivedStateOf { value != null }
     var closing by mutableStateOf(false)
     var reviewBounds = Rect.Zero
     val progress = Animatable(0f)
+    private var zoomTarget: Zoom? = null
+    private var zoomJob: Job? = null
+
+    fun doubleTap(scope: CoroutineScope, screen: IntSize, aspect: Float, offsetFromCenter: Offset) {
+        val start = value
+        // A tap in the review card is measured against its smaller fitted photo.
+        val focus = if (start == null) offsetFromCenter / Zoom.reviewFrame(
+            screen.width, screen.height, aspect, 0f, 0f, reviewBounds.width, reviewBounds.height
+        ).scale else offsetFromCenter
+        val target = (zoomTarget ?: start ?: Zoom()).doubleTap(screen.width, screen.height, aspect,
+            screen.width / 2f + focus.x, screen.height / 2f + focus.y)
+        stopZoom()
+        if (start == null) {
+            value = target
+            return
+        }
+        zoomTarget = target
+        zoomJob = scope.launch {
+            animate(0f, 1f, animationSpec = tween(240)) { fraction, _ ->
+                value = start.toward(target, fraction)
+            }
+            zoomTarget = null
+        }
+    }
+
+    fun stopZoom() {
+        zoomJob?.cancel()
+        zoomJob = null
+        zoomTarget = null
+    }
 
     fun exit() {
+        stopZoom()
         if (value != null) closing = true
     }
 }
@@ -112,7 +144,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
     val viewing = remember(deck, deck?.current?.previewKey, deck?.album, screen, lib.busy, review) {
         ViewerState()
     }
-    val immersive = viewing.value != null
+    val immersive = viewing.immersive
     BackHandler(immersive) { viewing.exit() }
     if (immersive && !viewing.closing) ImmersiveBars()
     // Keep the full-screen layout through the last frame of the reverse animation.
@@ -281,7 +313,7 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
     val resolver = LocalContext.current.contentResolver
     val clip by produceState<Clip?>(null, photo.previewKey) { value = findClip(resolver, photo) }
     var playing by remember { mutableStateOf(false) }
-    val immersive = viewing.value != null
+    val immersive = viewing.immersive
     var aspect by remember { mutableFloatStateOf(width.toFloat() / height.coerceAtLeast(1)) }
     var delta by remember { mutableStateOf(Offset.Zero) }
     val limit = with(LocalDensity.current) { 76.dp.toPx() }
@@ -368,8 +400,8 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
             pendingTap?.cancel()
             fun tap(time: Long) {
                 if (second) {
-                    if (viewing.value != null) viewing.exit()
-                    else viewing.value = Zoom().doubleTap(screen.width, screen.height, aspect)
+                    viewing.doubleTap(scope, screen, aspect,
+                        down.position - Offset(size.width / 2f, size.height / 2f))
                 } else {
                     lastTap = time
                     lastPosition = down.position
@@ -416,6 +448,7 @@ private fun Swipe(photo: Photo, next: Photo?, previous: Photo?, width: Int, heig
                         val focus = event.calculateCentroid(useCurrent = false)
                         val pan = event.calculatePan()
                         if (moving && focus.isSpecified) {
+                            viewing.stopZoom()
                             val updated = (viewing.value ?: Zoom()).change(
                                 screen.width, screen.height, aspect, event.calculateZoom(),
                                 focus.x + (screen.width - size.width) / 2f,

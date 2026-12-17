@@ -4,10 +4,11 @@
 
 ## 分支与合并
 
-1. 以最新的 `origin/main` 为起点，为每项工作创建短期分支。新功能使用 `feat/<名称>`，修复使用 `fix/<名称>`。名称应简短并反映改动，例如 `feat/photo-filter` 和 `fix/thumbnail-crash`。前缀后的名称只用一层。
+1. 开始开发新功能或修复缺陷前，先执行 `git switch main`，再执行 `git pull --ff-only origin main`。确认更新成功后，从 `main` 创建短期分支。新功能使用 `feat/<名称>`，修复使用 `fix/<名称>`。名称应简短并反映改动，例如 `feat/photo-filter` 和 `fix/thumbnail-crash`。前缀后的名称只用一层。
 2. 将分支推送到 GitHub，向 `main` 发起 PR。在 PR 中说明改动原因、用户可见影响和验证结果。按 GitHub 显示的审阅要求处理讨论及审批。
 3. 合并前必须通过 **Android CI** 的 `build` 检查。按 GitHub 提示更新源分支后，等待新的检查结果。所有进入 `main` 的改动都必须通过 PR，管理员也必须遵守。禁止直接推送或强推 `main`。
-4. PR 合并后，由 GitHub 自动删除本仓库中符合删除条件的远程源分支。本地源分支确认不再需要后可清理。
+4. 发起 PR 后切回本地 `main`（`git switch main`）。如果工作区还有未提交的改动，先保留这些改动，再切换分支。
+5. PR 合并后，由 GitHub 自动删除本仓库中符合删除条件的远程源分支。本地源分支确认不再需要后可清理。
 
 仓库仅保留 `main` 作为长期分支。GitHub 将本仓库的远程分支创建限制为 `feat/*` 和 `fix/*`，并为 `main` 保留例外。
 

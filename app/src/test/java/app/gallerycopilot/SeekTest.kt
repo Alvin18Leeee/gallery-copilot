@@ -17,6 +17,46 @@ class SeekTest {
         }
     }
 
+    @Test fun releaseWaitsForExplicitConfirmationAndResumesWithFreshThreshold() {
+        val scrub = ScrubState()
+        assertEquals(30, scrub.begin(30))
+        scrub.preview = 60
+        scrub.finish(30, false)
+        assertTrue(scrub.active)
+        assertFalse(scrub.dragging)
+        assertFalse(scrub.confirming)
+        assertEquals(60, scrub.target)
+        val cursor = ScrubCursor(30, 100, 12f, scrub.begin(30))
+        assertEquals(60, cursor.move(-10f, 1f))
+        assertEquals(30, cursor.move(-32f, 1f))
+        assertEquals(30, cursor.move(-10f, 1f))
+        scrub.preview = cursor.move(-7f, 1f)
+        scrub.finish(30, false)
+        assertEquals(25, scrub.target)
+        assertFalse(scrub.confirming)
+        scrub.confirm()
+        assertTrue(scrub.confirming)
+        assertTrue(scrub.active)
+        scrub.cancel()
+        assertFalse(scrub.active)
+    }
+
+    @Test fun cancellingOrReturningToAnchorClearsPendingPreview() {
+        val scrub = ScrubState()
+        repeat(3) { mode ->
+            scrub.begin(30)
+            scrub.preview = 40
+            scrub.finish(30, false)
+            assertEquals(40, scrub.begin(30))
+            if (mode == 0) scrub.cancelling = true
+            if (mode == 1) scrub.preview = 30
+            scrub.finish(30, mode == 2)
+            assertFalse(scrub.active)
+            assertFalse(scrub.cancelling)
+            assertNull(scrub.target)
+        }
+    }
+
     @Test fun anchorFeedbackOnlyOnArrivalOrCrossing() {
         val path = listOf(10, 10, 12, 11, 10, 10, 9, 13, 8, 10)
         assertEquals(listOf(10, 13, 8, 10), path.zipWithNext().mapNotNull { (from, to) ->

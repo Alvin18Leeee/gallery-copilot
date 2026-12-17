@@ -69,9 +69,10 @@ internal class ScrubStart(private val threshold: Float) {
     }
 }
 
-internal class ScrubCursor(private val start: Int, private val total: Int, private val threshold: Float) {
+internal class ScrubCursor(private val start: Int, private val total: Int, private val threshold: Float,
+                           initial: Int = start) {
     private var gate = ScrubStart(threshold)
-    private var position = start.toFloat()
+    private var position = initial.toFloat()
 
     fun move(dx: Float, rate: Float): Int {
         val previous = position.roundToInt()

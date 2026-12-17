@@ -108,11 +108,11 @@ class SeekTest {
 
     @Test fun upwardDragAcceleratesWithoutTrackingTheFingerAndDownwardDragSlows() {
         fun rate(level: Int) = scrubRate(4800, 400f, level, 18f)
-        assertEquals(6f, rate(-1), .001f)
-        assertEquals(2f, rate(0), .001f)
-        assertEquals(.5f, rate(1), .001f)
+        assertEquals(4f, rate(-1), .001f)
+        assertEquals(1.5f, rate(0), .001f)
+        assertEquals(.375f, rate(1), .001f)
         assertEquals(1f, rate(2) * 18f, .001f)
-        assertTrue(scrubRate(12, 400f, 2, 18f) < scrubRate(12, 400f, 1, 18f))
+        assertEquals(1f / 48, scrubRate(400, 400f, 2, 18f), .0001f)
     }
 
     @Test fun temporarySkipPersistsOnlyMarkersAndSubsequentDecisions() {

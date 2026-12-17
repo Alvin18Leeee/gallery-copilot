@@ -96,10 +96,10 @@ internal fun reachedScrubAnchor(start: Int, previous: Int, current: Int) =
 internal fun scrubRate(total: Int, width: Float, precision: Int, step: Float): Float {
     val full = total / width
     return when (precision) {
-        -1 -> full / 2
-        1 -> full / 24
+        -1 -> full / 3
+        1 -> full / 32
         2 -> minOf(full / 48, 1f / step)
-        else -> full / 6
+        else -> full / 8
     }
 }
 

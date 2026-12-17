@@ -734,7 +734,7 @@ private fun QueueProgress(deck: Deck, lib: Library, scrub: ScrubState) {
                     onDragStart = { point ->
                         originY = point.y
                         val initial = scrub.begin(start)
-                        cursor = ScrubCursor(start, total, maxOf(viewConfiguration.touchSlop, 12.dp.toPx()), initial)
+                        cursor = ScrubCursor(start, total, maxOf(viewConfiguration.touchSlop, 20.dp.toPx()), initial)
                         precision = 0
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },

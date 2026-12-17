@@ -68,6 +68,10 @@ internal class ScrubStart(private val threshold: Float) {
     }
 }
 
+// A fast drag can pass the starting photo between two pointer events.
+internal fun reachedScrubAnchor(start: Int, previous: Int, current: Int) =
+    (previous < start && current >= start) || (previous > start && current <= start)
+
 // Photos per horizontal pixel. Vertical movement only changes subsequent deltas.
 internal fun scrubRate(total: Int, width: Float, precision: Int, step: Float): Float {
     val full = total / width

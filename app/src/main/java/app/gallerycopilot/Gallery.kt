@@ -690,7 +690,12 @@ private fun QueueProgress(deck: Deck, lib: Library, scrub: ScrubState) {
                     }
                     val rate = scrubRate(total, width, precision, 18.dp.toPx())
                     position = (position + gate.accept(delta.x) * rate).coerceIn(0f, total.toFloat())
-                    preview = position.roundToInt()
+                    val next = position.roundToInt()
+                    if (reachedScrubAnchor(start, preview ?: start, next)) {
+                        haptics.performHapticFeedback(if (Build.VERSION.SDK_INT >= 34)
+                            HapticFeedbackType.SegmentTick else HapticFeedbackType.TextHandleMove)
+                    }
+                    preview = next
                 }
             }) {
             val stroke = thickness.dp.toPx()
@@ -700,6 +705,12 @@ private fun QueueProgress(deck: Deck, lib: Library, scrub: ScrubState) {
             val thumb = left + (right - left) * (index.toFloat() / total)
             drawLine(panel, left, right, stroke, StrokeCap.Round)
             drawLine(mint, left, thumb, stroke, StrokeCap.Round)
+            if (active) {
+                // Extend above and below the thumb so the anchor stays visible at rest.
+                val anchor = left + (right - left) * (start.toFloat() / total)
+                val tick = Offset(0f, 7.dp.toPx())
+                drawLine(Color(0xFFD2D6DC), anchor - tick, anchor + tick, 3.dp.toPx(), StrokeCap.Round)
+            }
             drawRoundRect(Color(0xFF439F86), thumb - Offset(side / 2, side / 2),
                 androidx.compose.ui.geometry.Size(side, side), CornerRadius(side * rounding / 2))
         }

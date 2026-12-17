@@ -17,6 +17,15 @@ class SeekTest {
         }
     }
 
+    @Test fun anchorFeedbackOnlyOnArrivalOrCrossing() {
+        val path = listOf(10, 10, 12, 11, 10, 10, 9, 13, 8, 10)
+        assertEquals(listOf(10, 13, 8, 10), path.zipWithNext().mapNotNull { (from, to) ->
+            to.takeIf { reachedScrubAnchor(10, from, to) }
+        })
+        assertTrue(reachedScrubAnchor(0, 1, 0))
+        assertTrue(reachedScrubAnchor(20, 19, 20))
+    }
+
     @Test fun initialJitterIsDiscardedWithoutLosingLaterFineAdjustments() {
         for (sign in listOf(-1f, 1f)) {
             val gate = ScrubStart(12f)

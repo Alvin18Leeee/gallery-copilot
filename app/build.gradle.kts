@@ -8,8 +8,8 @@ android {
         applicationId = "app.gallerycopilot"
         minSdk = 30
         targetSdk = 37
-        versionCode = 27
-        versionName = "0.5.0"
+        versionCode = 28
+        versionName = "0.5.1"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }
     buildFeatures { compose = true }

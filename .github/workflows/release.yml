@@ -104,6 +104,9 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == v0.3.21 ]]; then
             echo '首个公开发行版。支持滑动整理照片、撤销、系统收藏、待清理复核、沉浸式缩放预览和长按播放实况照片。' > notes.md
             echo >> notes.md
+          elif [[ "$GITHUB_REF_NAME" == v0.5.1 ]]; then
+            echo '修复相册选择被重置的问题。从后台切回前台时，会恢复上次选择的相册。' > notes.md
+            echo >> notes.md
           fi
           echo 'Android 11 及以上用户请下载 APK 直接安装。AAB 用于应用商店提交。可使用 SHA256SUMS.txt 校验下载文件。调试版与正式版签名不同，无法直接覆盖安装。卸载会清除本地整理进度。' >> notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \

@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
 
 class Library(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("review", 0)
+    private val albumPrefs = app.getSharedPreferences("album_filter", 0)
     var deck by mutableStateOf<Deck?>(null)
     var revision by mutableIntStateOf(0)
     var permission by mutableIntStateOf(-1)
@@ -125,6 +126,13 @@ class Library(app: Application) : AndroidViewModel(app) {
     var canReadLocation by mutableStateOf(false)
     var requested by mutableStateOf<Photo?>(null)
     private var job: Job? = null
+
+    fun selectAlbum(name: String?) {
+        val currentDeck = deck ?: return
+        albumPrefs.edit().putString("selectedAlbum", name).apply()
+        currentDeck.album = name
+        revision++
+    }
 
     fun syncFavorite(photo: Photo) {
         val originalDeck = deck ?: return
@@ -156,14 +164,12 @@ class Library(app: Application) : AndroidViewModel(app) {
             deck = null
             return
         }
-        val filter = deck?.album
         job = viewModelScope.launch {
             try {
-                deck = withContext(Dispatchers.IO) {
-                    val photos = readPhotos()
-                    savedDeck(photos).apply {
-                        if (filter in albums) album = filter
-                    }
+                val loaded = withContext(Dispatchers.IO) { savedDeck(readPhotos()) }
+                val selectedAlbum = albumPrefs.getString("selectedAlbum", null)
+                deck = loaded.apply {
+                    if (selectedAlbum in albums) album = selectedAlbum
                 }
             } catch (cancel: CancellationException) {
                 throw cancel

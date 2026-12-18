@@ -218,8 +218,7 @@ fun Gallery(lib: Library, grant: () -> Unit, settings: () -> Unit,
                                     DropdownMenu(menu, { menu = false }) {
                                         (listOf(null) + deck.albums).forEach { name ->
                                             DropdownMenuItem({ Text(name ?: "全部照片") }, {
-                                                deck.album = name
-                                                lib.revision++
+                                                lib.selectAlbum(name)
                                                 menu = false
                                             })
                                         }
